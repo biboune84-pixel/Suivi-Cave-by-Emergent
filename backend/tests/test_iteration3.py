@@ -9,6 +9,14 @@ import requests
 import pytest
 from dotenv import dotenv_values
 
+from datetime import date as _date, timedelta as _td
+
+
+def _d(n):
+    """Date relative (n jours avant aujourd'hui) — les saisies futures sont refusées."""
+    return (_date.today() - _td(days=n)).isoformat()
+
+
 _env = dotenv_values("/app/frontend/.env")
 BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or _env.get("REACT_APP_BACKEND_URL")).rstrip("/")
 TOKEN = "test_session_vigneron_2026"
@@ -86,7 +94,7 @@ class TestDeleteVendangeReset:
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 20.0)
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                 "date": "2026-09-10", "volume_hl": 12.0,
+                                                 "date": _d(36), "volume_hl": 12.0,
                                                  "densite_initiale": 1090.0})
         assert r.status_code == 200, r.text
         v = r.json()
@@ -116,9 +124,9 @@ class TestDeleteVendangeReset:
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 30.0)
         v1 = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                  "date": "2026-09-10", "volume_hl": 10.0}).json()
+                                                  "date": _d(36), "volume_hl": 10.0}).json()
         v2 = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                  "date": "2026-09-11", "volume_hl": 8.0}).json()
+                                                  "date": _d(34), "volume_hl": 8.0}).json()
         assert client.delete(f"{API}/vendanges/{v2['id']}").status_code == 200
         cu = get_cuve(client, c["id"])["cuve"]
         assert cu["volume_hl"] == 10.0
@@ -135,22 +143,22 @@ class TestIsolationLots:
         c = mk_cuve(client, created, 25.0)
 
         client.post(f"{API}/vendanges", json={"parcelle_id": p26["id"], "cuve_id": c["id"],
-                                             "date": "2026-09-12", "volume_hl": 20.0,
+                                             "date": _d(32), "volume_hl": 20.0,
                                              "densite_initiale": 1095.0})
         vinif1 = get_cuve(client, c["id"])["cuve"]["vinification_id"]
         assert vinif1
-        client.post(f"{API}/releves", json={"cuve_id": c["id"], "date": "2026-09-13",
+        client.post(f"{API}/releves", json={"cuve_id": c["id"], "date": _d(30),
                                             "densite": 1049.5, "temperature": 32.0})
-        client.post(f"{API}/releves", json={"cuve_id": c["id"], "date": "2026-09-14",
+        client.post(f"{API}/releves", json={"cuve_id": c["id"], "date": _d(28),
                                             "densite": 1049.0, "temperature": 33.0})
-        client.post(f"{API}/analyses", json={"cuve_id": c["id"], "date": "2026-09-14", "tav": 6.0})
-        client.post(f"{API}/operations", json={"cuve_id": c["id"], "date": "2026-09-14", "type": "remontage"})
+        client.post(f"{API}/analyses", json={"cuve_id": c["id"], "date": _d(28), "tav": 6.0})
+        client.post(f"{API}/operations", json={"cuve_id": c["id"], "date": _d(28), "type": "remontage"})
         d1 = get_cuve(client, c["id"])
         assert len(d1["releves"]) == 2 and len(d1["analyses"]) == 1 and len(d1["operations"]) == 1
         assert len(d1["alertes"]) >= 1  # temp 33°C
 
         # embouteillage : clôture du cycle + cuve vidée
-        e = client.post(f"{API}/embouteillages", json={"cuve_id": c["id"], "date": "2026-11-01",
+        e = client.post(f"{API}/embouteillages", json={"cuve_id": c["id"], "date": _d(8),
                                                        "nb_bouteilles": 2000})
         assert e.status_code == 200, e.text
         cu = get_cuve(client, c["id"])["cuve"]
@@ -158,7 +166,7 @@ class TestIsolationLots:
 
         # nouvelle vendange millésime 2027 dans la même cuve
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p27["id"], "cuve_id": c["id"],
-                                                 "date": "2027-09-12", "volume_hl": 15.0,
+                                                 "date": _d(2), "volume_hl": 15.0,
                                                  "densite_initiale": 1088.0})
         assert r.status_code == 200, r.text
         d2 = get_cuve(client, c["id"])
@@ -189,9 +197,9 @@ class TestSaisieSansVendange:
     def test_releve_analyse_operation_sur_cuve_vide(self, client, created):
         c = mk_cuve(client, created, 15.0)
         for path, body in [
-            ("releves", {"date": "2026-09-20", "densite": 1080.0, "temperature": 22.0}),
-            ("analyses", {"date": "2026-09-20", "tav": 3.0}),
-            ("operations", {"date": "2026-09-20", "type": "pigeage"}),
+            ("releves", {"date": _d(24), "densite": 1080.0, "temperature": 22.0}),
+            ("analyses", {"date": _d(24), "tav": 3.0}),
+            ("operations", {"date": _d(24), "type": "pigeage"}),
         ]:
             r = client.post(f"{API}/{path}", json={"cuve_id": c["id"], **body})
             assert r.status_code == 200, r.text
@@ -202,7 +210,7 @@ class TestSaisieSansVendange:
 
     def test_embouteillage_sur_cuve_sans_vendange(self, client, created):
         c = mk_cuve(client, created, 10.0)
-        e = client.post(f"{API}/embouteillages", json={"cuve_id": c["id"], "date": "2026-11-05",
+        e = client.post(f"{API}/embouteillages", json={"cuve_id": c["id"], "date": _d(6),
                                                       "nb_bouteilles": 100})
         assert e.status_code == 400, e.text
         assert "est vide" in e.json()["detail"]
@@ -215,10 +223,10 @@ class TestOperationsTransfert:
         src = mk_cuve(client, created, 20.0)
         dst = mk_cuve(client, created, 20.0)
         client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": src["id"],
-                                             "date": "2026-09-15", "volume_hl": 18.0,
+                                             "date": _d(26), "volume_hl": 18.0,
                                              "densite_initiale": 1092.0})
         vid = get_cuve(client, src["id"])["cuve"]["vinification_id"]
-        o = client.post(f"{API}/operations", json={"cuve_id": src["id"], "date": "2026-10-01",
+        o = client.post(f"{API}/operations", json={"cuve_id": src["id"], "date": _d(12),
                                                   "type": "soutirage", "perte_lies_hl": 1.5,
                                                   "cuve_destination_id": dst["id"]})
         assert o.status_code == 200, o.text
@@ -237,8 +245,8 @@ class TestOperationsTransfert:
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 10.0)
         client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                             "date": "2026-09-15", "volume_hl": 4.0})
-        r = client.post(f"{API}/operations", json={"cuve_id": c["id"], "date": "2026-10-01",
+                                             "date": _d(26), "volume_hl": 4.0})
+        r = client.post(f"{API}/operations", json={"cuve_id": c["id"], "date": _d(12),
                                                   "type": "soutirage", "perte_lies_hl": 5.0})
         assert r.status_code == 400
         assert "Perte de lies" in r.json()["detail"]
@@ -250,11 +258,11 @@ class TestControlesVendange:
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 10.0)
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                 "date": "2026-09-10", "volume_hl": 10.0})
+                                                 "date": _d(36), "volume_hl": 10.0})
         assert r.status_code == 200, r.text
         assert r.json()["poids_kg"] is None
         r2 = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                  "date": "2026-09-11", "volume_hl": 1.0})
+                                                  "date": _d(34), "volume_hl": 1.0})
         assert r2.status_code == 400
         assert "pleine" in r2.json()["detail"]
 
@@ -263,9 +271,9 @@ class TestControlesVendange:
         p27 = mk_parcelle(client, created, 2027)
         c = mk_cuve(client, created, 30.0)
         assert client.post(f"{API}/vendanges", json={"parcelle_id": p26["id"], "cuve_id": c["id"],
-                                                    "date": "2026-09-10", "volume_hl": 5.0}).status_code == 200
+                                                    "date": _d(36), "volume_hl": 5.0}).status_code == 200
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p27["id"], "cuve_id": c["id"],
-                                                 "date": "2027-09-10", "volume_hl": 5.0})
+                                                 "date": _d(4), "volume_hl": 5.0})
         assert r.status_code == 400
         assert "2026" in r.json()["detail"]
 

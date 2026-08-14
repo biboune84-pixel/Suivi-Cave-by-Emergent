@@ -8,6 +8,14 @@ import requests
 import pytest
 from dotenv import dotenv_values
 
+from datetime import date as _date, timedelta as _td
+
+
+def _d(n):
+    """Date relative (n jours avant aujourd'hui) — les saisies futures sont refusées."""
+    return (_date.today() - _td(days=n)).isoformat()
+
+
 _env = dotenv_values("/app/frontend/.env")
 BASE_URL = (os.environ.get("REACT_APP_BACKEND_URL") or _env.get("REACT_APP_BACKEND_URL")).rstrip("/")
 TOKEN = "test_session_vigneron_2026"
@@ -76,9 +84,9 @@ class TestCuveCRUD:
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 20.0)
         client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                             "date": "2026-09-10", "volume_hl": 5})
-        client.post(f"{API}/analyses", json={"cuve_id": c["id"], "date": "2026-09-11", "tav": 12.0})
-        client.post(f"{API}/releves", json={"cuve_id": c["id"], "date": "2026-09-11",
+                                             "date": _d(36), "volume_hl": 5})
+        client.post(f"{API}/analyses", json={"cuve_id": c["id"], "date": _d(34), "tav": 12.0})
+        client.post(f"{API}/releves", json={"cuve_id": c["id"], "date": _d(34),
                                             "densite": 1080, "temperature": 24})
         assert client.delete(f"{API}/cuves/{c['id']}").status_code == 200
         created["cuves"].remove(c["id"])
@@ -114,25 +122,25 @@ class TestParcelleCRUD:
 class TestMaturiteCRUD:
     def test_crud_and_tav_recompute(self, client, created):
         p = mk_parcelle(client, created)
-        r = client.post(f"{API}/maturites", json={"parcelle_id": p["id"], "date": "2026-09-01",
+        r = client.post(f"{API}/maturites", json={"parcelle_id": p["id"], "date": _d(40),
                                                   "sucre_gl": 200, "ph": 3.4})
         assert r.status_code == 200, r.text
         m = r.json()
         assert m["tav_potentiel"] == round(200 / 16.83, 1)
 
-        r = client.put(f"{API}/maturites/{m['id']}", json={"parcelle_id": p["id"], "date": "2026-09-05",
+        r = client.put(f"{API}/maturites/{m['id']}", json={"parcelle_id": p["id"], "date": _d(38),
                                                            "sucre_gl": 220, "ph": 3.5})
         assert r.status_code == 200, r.text
         assert r.json()["tav_potentiel"] == round(220 / 16.83, 1)
 
         lst = client.get(f"{API}/maturites", params={"parcelle_id": p["id"]}).json()
-        assert lst[0]["sucre_gl"] == 220 and lst[0]["date"] == "2026-09-05"
+        assert lst[0]["sucre_gl"] == 220 and lst[0]["date"] == _d(38)
 
         assert client.delete(f"{API}/maturites/{m['id']}").status_code == 200
         assert client.get(f"{API}/maturites", params={"parcelle_id": p["id"]}).json() == []
 
     def test_put_unknown_returns_404(self, client):
-        r = client.put(f"{API}/maturites/mat_nope", json={"parcelle_id": "x", "date": "2026-09-01"})
+        r = client.put(f"{API}/maturites/mat_nope", json={"parcelle_id": "x", "date": _d(40)})
         assert r.status_code == 404
 
 
@@ -142,13 +150,13 @@ class TestAnalyseCRUD:
         c = mk_cuve(client, created)
         p = mk_parcelle(client, created)
         client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                             "date": "2026-09-15", "volume_hl": 10.0})
-        r = client.post(f"{API}/analyses", json={"cuve_id": c["id"], "date": "2026-10-01", "tav": 13.1,
+                                             "date": _d(26), "volume_hl": 10.0})
+        r = client.post(f"{API}/analyses", json={"cuve_id": c["id"], "date": _d(12), "tav": 13.1,
                                                  "ph": 3.5, "so2_libre": 25, "laboratoire": "TEST_LAB"})
         assert r.status_code == 200, r.text
         a = r.json()
 
-        r = client.put(f"{API}/analyses/{a['id']}", json={"cuve_id": c["id"], "date": "2026-10-02",
+        r = client.put(f"{API}/analyses/{a['id']}", json={"cuve_id": c["id"], "date": _d(10),
                                                           "tav": 13.8, "ph": 3.6, "so2_libre": 30,
                                                           "laboratoire": "TEST_LAB2"})
         assert r.status_code == 200, r.text
@@ -156,13 +164,13 @@ class TestAnalyseCRUD:
         assert u["tav"] == 13.8 and u["laboratoire"] == "TEST_LAB2" and u["cuve_id"] == c["id"]
 
         lst = client.get(f"{API}/analyses", params={"cuve_id": c["id"]}).json()
-        assert len(lst) == 1 and lst[0]["tav"] == 13.8 and lst[0]["date"] == "2026-10-02"
+        assert len(lst) == 1 and lst[0]["tav"] == 13.8 and lst[0]["date"] == _d(10)
 
         assert client.delete(f"{API}/analyses/{a['id']}").status_code == 200
         assert client.get(f"{API}/analyses", params={"cuve_id": c["id"]}).json() == []
 
     def test_put_unknown_returns_404(self, client):
-        r = client.put(f"{API}/analyses/ana_nope", json={"cuve_id": "x", "date": "2026-10-01"})
+        r = client.put(f"{API}/analyses/ana_nope", json={"cuve_id": "x", "date": _d(12)})
         assert r.status_code == 404
 
 
@@ -172,7 +180,7 @@ class TestVendangeRules:
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 20.0)
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                  "date": "2026-09-12", "volume_hl": 8,
+                                                  "date": _d(32), "volume_hl": 8,
                                                   "densite_initiale": 1085})
         assert r.status_code == 200, r.text
         v = r.json()
@@ -184,16 +192,16 @@ class TestVendangeRules:
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 20.0)
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                  "date": "2026-09-12"})
+                                                  "date": _d(32)})
         assert r.status_code == 422
 
     def test_volume_trop_important_400(self, client, created):
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 10.0)
         client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                              "date": "2026-09-12", "volume_hl": 6})
+                                              "date": _d(32), "volume_hl": 6})
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                  "date": "2026-09-13", "volume_hl": 5})
+                                                  "date": _d(30), "volume_hl": 5})
         assert r.status_code == 400, r.text
         assert "4.0 hL disponibles" in r.json()["detail"]
 
@@ -201,9 +209,9 @@ class TestVendangeRules:
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 10.0)
         assert client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                     "date": "2026-09-12", "volume_hl": 10}).status_code == 200
+                                                     "date": _d(32), "volume_hl": 10}).status_code == 200
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                  "date": "2026-09-13", "volume_hl": 1})
+                                                  "date": _d(30), "volume_hl": 1})
         assert r.status_code == 400, r.text
         assert "pleine" in r.json()["detail"].lower()
 
@@ -211,7 +219,7 @@ class TestVendangeRules:
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 20.0)
         v = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                                  "date": "2026-09-12", "volume_hl": 7}).json()
+                                                  "date": _d(32), "volume_hl": 7}).json()
         assert client.get(f"{API}/cuves/{c['id']}").json()["cuve"]["volume_hl"] == 7
         assert client.delete(f"{API}/vendanges/{v['id']}").status_code == 200
         assert client.get(f"{API}/cuves/{c['id']}").json()["cuve"]["volume_hl"] == 0
@@ -224,11 +232,11 @@ class TestEmbouteillage:
         p = mk_parcelle(client, created)
         c = mk_cuve(client, created, 20.0)
         client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": c["id"],
-                                              "date": "2026-09-12", "volume_hl": 10,
+                                              "date": _d(32), "volume_hl": 10,
                                               "densite_initiale": 1090})
-        client.post(f"{API}/releves", json={"cuve_id": c["id"], "date": "2026-09-13",
+        client.post(f"{API}/releves", json={"cuve_id": c["id"], "date": _d(30),
                                             "densite": 1050, "temperature": 32})
-        r = client.post(f"{API}/embouteillages", json={"cuve_id": c["id"], "date": "2026-11-01",
+        r = client.post(f"{API}/embouteillages", json={"cuve_id": c["id"], "date": _d(8),
                                                        "nb_bouteilles": 1200, "format_l": 0.75,
                                                        "lot": f"TEST_LOT_{SUF}"})
         assert r.status_code == 200, r.text
@@ -247,7 +255,7 @@ class TestEmbouteillage:
         # Réutilisable, même pour un autre millésime
         p27 = mk_parcelle(client, created, millesime=2027)
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p27["id"], "cuve_id": c["id"],
-                                                  "date": "2027-09-12", "volume_hl": 6})
+                                                  "date": _d(2), "volume_hl": 6})
         assert r.status_code == 200, r.text
         assert r.json()["millesime"] == 2027
         cu = client.get(f"{API}/cuves/{c['id']}").json()["cuve"]
@@ -270,9 +278,9 @@ class TestMillesimes:
         c27 = mk_cuve(client, created, 20.0)
         libre = mk_cuve(client, created, 20.0)
         client.post(f"{API}/vendanges", json={"parcelle_id": p26["id"], "cuve_id": c26["id"],
-                                              "date": "2026-09-12", "volume_hl": 5})
+                                              "date": _d(32), "volume_hl": 5})
         client.post(f"{API}/vendanges", json={"parcelle_id": p27["id"], "cuve_id": c27["id"],
-                                              "date": "2027-09-12", "volume_hl": 5})
+                                              "date": _d(2), "volume_hl": 5})
 
         ids26 = [x["id"] for x in client.get(f"{API}/cuves", params={"millesime": 2026}).json()]
         assert c26["id"] in ids26 and libre["id"] in ids26 and c27["id"] not in ids26
@@ -295,9 +303,9 @@ class TestMillesimes:
         p27 = mk_parcelle(client, created, 2027)
         c = mk_cuve(client, created, 40.0)
         client.post(f"{API}/vendanges", json={"parcelle_id": p26["id"], "cuve_id": c["id"],
-                                              "date": "2026-09-12", "volume_hl": 5})
+                                              "date": _d(32), "volume_hl": 5})
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p27["id"], "cuve_id": c["id"],
-                                                  "date": "2027-09-12", "volume_hl": 5})
+                                                  "date": _d(2), "volume_hl": 5})
         assert r.status_code == 400 and "2026" in r.json()["detail"]
 
 
@@ -312,9 +320,9 @@ class TestAuthAndErrors:
     def test_vendange_cuve_inconnue_404(self, client, created):
         p = mk_parcelle(client, created)
         r = client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": "cuv_nope",
-                                                  "date": "2026-09-12", "volume_hl": 1})
+                                                  "date": _d(32), "volume_hl": 1})
         assert r.status_code == 404
 
     def test_analyse_cuve_inconnue_404(self, client):
-        r = client.post(f"{API}/analyses", json={"cuve_id": "cuv_nope", "date": "2026-10-01"})
+        r = client.post(f"{API}/analyses", json={"cuve_id": "cuv_nope", "date": _d(12)})
         assert r.status_code == 404

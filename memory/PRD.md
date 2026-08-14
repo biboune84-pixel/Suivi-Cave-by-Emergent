@@ -42,7 +42,12 @@ CRUD complet sur les cuves, les parcelles et les analyses. Le poids n'est pas ob
 - Suppression de vendange → cuve réinitialisée ; cascade complète à la suppression d'une cuve
 - 59 tests backend verts (`/app/backend/tests/`)
 
-## Backlog priorisé
-- P0 : suivi FML dédié (courbe acide malique, seuil < 0,2 g/L), export PDF/CSV du carnet de cave
+### Itération 4 (juin 2026) — verrouillages temporels & historique des cycles
+- `check_date()` : refus de toute saisie dans le futur, antérieure à la mise en cuve du cycle, ou sur un cycle clôturé (relevés, analyses, opérations, vendanges, maturités, mise en bouteille)
+- Cycle créé à la volée daté de la première saisie (cuve sans vendange)
+- Page `/vinifications/:id` : historique intégral d'un cycle (parcours en cave, vendanges, courbe, relevés, opérations, analyses, mises en bouteille) — accessible en cliquant sur un cycle dans Vignoble ▸ Vinifications
+- Champs date bornés à aujourd'hui côté UI (`max`)
+
+## Backlog priorisé- P0 : suivi FML dédié (courbe acide malique, seuil < 0,2 g/L), export PDF/CSV du carnet de cave
 - P1 : rappels/planning des remontages, assemblages multi-cuves, comparaison inter-millésimes
 - P2 : import CSV labo, photos de cuves, rôles multi-utilisateurs par domaine, calendrier shadcn pour les dates

@@ -8,6 +8,14 @@ import uuid
 import requests
 import pytest
 
+from datetime import date as _date, timedelta as _td
+
+
+def _d(n):
+    """Date relative (n jours avant aujourd'hui) — les saisies futures sont refusées."""
+    return (_date.today() - _td(days=n)).isoformat()
+
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://wine-production-2.preview.emergentagent.com").rstrip("/")
 TOKEN = "test_session_vigneron_2026"
 API = f"{BASE_URL}/api"
@@ -89,7 +97,7 @@ class TestParcellesMaturite:
 
     def test_create_maturite_computes_tav(self, client):
         pid = pytest.parcelle_id
-        r = client.post(f"{API}/maturites", json={"parcelle_id": pid, "date": "2026-09-15", "sucre_gl": 210})
+        r = client.post(f"{API}/maturites", json={"parcelle_id": pid, "date": _d(26), "sucre_gl": 210})
         assert r.status_code == 200
         m = r.json()
         assert m["tav_potentiel"] == round(210 / 16.83, 1)  # ~12.5
@@ -126,7 +134,7 @@ class TestCuvesLifecycle:
     def test_vendange_updates_cuve(self, client):
         r = client.post(f"{API}/vendanges", json={
             "parcelle_id": pytest.parcelle_id2, "cuve_id": pytest.cuve_id,
-            "date": "2026-09-20", "poids_kg": 1500, "volume_hl": 10, "densite_initiale": 1090
+            "date": _d(24), "poids_kg": 1500, "volume_hl": 10, "densite_initiale": 1090
         })
         assert r.status_code == 200
         # verify cuve changed
@@ -140,9 +148,9 @@ class TestCuvesLifecycle:
 
     def test_releve_and_tav_estime(self, client):
         # first releve
-        r = client.post(f"{API}/releves", json={"cuve_id": pytest.cuve_id, "date": "2026-09-21", "densite": 1085, "temperature": 22})
+        r = client.post(f"{API}/releves", json={"cuve_id": pytest.cuve_id, "date": _d(22), "densite": 1085, "temperature": 22})
         assert r.status_code == 200
-        r2 = client.post(f"{API}/releves", json={"cuve_id": pytest.cuve_id, "date": "2026-09-22", "densite": 1050, "temperature": 24})
+        r2 = client.post(f"{API}/releves", json={"cuve_id": pytest.cuve_id, "date": _d(20), "densite": 1050, "temperature": 24})
         assert r2.status_code == 200
         detail = client.get(f"{API}/cuves/{pytest.cuve_id}").json()
         expected_tav = round((1090 - 1050) / 7.6, 1)
@@ -152,7 +160,7 @@ class TestCuvesLifecycle:
         assert any("rapide" in t.lower() for t in titres)
 
     def test_releve_high_temp_alert(self, client):
-        client.post(f"{API}/releves", json={"cuve_id": pytest.cuve_id, "date": "2026-09-23", "densite": 1048, "temperature": 32})
+        client.post(f"{API}/releves", json={"cuve_id": pytest.cuve_id, "date": _d(18), "densite": 1048, "temperature": 32})
         detail = client.get(f"{API}/cuves/{pytest.cuve_id}").json()
         assert any("Température" in a["titre"] for a in detail["alertes"])
 
@@ -163,10 +171,10 @@ class TestCuvesLifecycle:
         cid = c["id"]
         p = client.post(f"{API}/parcelles", json={"nom": f"TEST_PS_{uuid.uuid4().hex[:4]}", "cepage": "Syrah", "millesime": 2026}).json()
         client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": cid,
-                                             "date": "2026-09-20", "volume_hl": 10, "densite_initiale": 1090})
+                                             "date": _d(24), "volume_hl": 10, "densite_initiale": 1090})
         client.put(f"{API}/cuves/{cid}", json={"statut": "fa"})
-        client.post(f"{API}/releves", json={"cuve_id": cid, "date": "2026-09-24", "densite": 1030, "temperature": 22})
-        client.post(f"{API}/releves", json={"cuve_id": cid, "date": "2026-09-25", "densite": 1030, "temperature": 22})
+        client.post(f"{API}/releves", json={"cuve_id": cid, "date": _d(16), "densite": 1030, "temperature": 22})
+        client.post(f"{API}/releves", json={"cuve_id": cid, "date": _d(14), "densite": 1030, "temperature": 22})
         detail = client.get(f"{API}/cuves/{cid}").json()
         # delta=0 < 1, densite>1005 -> stuck
         assert any("blo" in a["titre"].lower() for a in detail["alertes"])
@@ -177,17 +185,17 @@ class TestCuvesLifecycle:
         cid = c["id"]
         p = client.post(f"{API}/parcelles", json={"nom": f"TEST_PF_{uuid.uuid4().hex[:4]}", "cepage": "Syrah", "millesime": 2026}).json()
         client.post(f"{API}/vendanges", json={"parcelle_id": p["id"], "cuve_id": cid,
-                                             "date": "2026-09-20", "volume_hl": 10, "densite_initiale": 1090})
+                                             "date": _d(24), "volume_hl": 10, "densite_initiale": 1090})
         client.put(f"{API}/cuves/{cid}", json={"statut": "fa"})
-        client.post(f"{API}/releves", json={"cuve_id": cid, "date": "2026-09-24", "densite": 1000, "temperature": 22})
-        client.post(f"{API}/releves", json={"cuve_id": cid, "date": "2026-09-25", "densite": 993, "temperature": 22})
+        client.post(f"{API}/releves", json={"cuve_id": cid, "date": _d(16), "densite": 1000, "temperature": 22})
+        client.post(f"{API}/releves", json={"cuve_id": cid, "date": _d(14), "densite": 993, "temperature": 22})
         detail = client.get(f"{API}/cuves/{cid}").json()
         assert any("Fin de fermentation" in a["titre"] for a in detail["alertes"])
         client.delete(f"{API}/cuves/{cid}")
 
     def test_analyse_create(self, client):
         r = client.post(f"{API}/analyses", json={
-            "cuve_id": pytest.cuve_id, "date": "2026-09-24", "tav": 12.5,
+            "cuve_id": pytest.cuve_id, "date": _d(16), "tav": 12.5,
             "sucres_residuels": 3, "acidite_volatile": 0.4, "ph": 3.5,
             "acide_malique": 2.1, "so2_libre": 25, "so2_total": 80
         })
@@ -207,7 +215,7 @@ class TestCuvesLifecycle:
         detail_before = client.get(f"{API}/cuves/{pytest.cuve_id}").json()
         vol_before = detail_before["cuve"]["volume_hl"]
         r = client.post(f"{API}/operations", json={
-            "cuve_id": pytest.cuve_id, "date": "2026-10-01", "type": "soutirage",
+            "cuve_id": pytest.cuve_id, "date": _d(12), "type": "soutirage",
             "perte_lies_hl": 0.5, "notes": "TEST soutirage"
         })
         assert r.status_code == 200
@@ -221,7 +229,7 @@ class TestCuvesLifecycle:
 
     def test_embouteillage(self, client):
         r = client.post(f"{API}/embouteillages", json={
-            "cuve_id": pytest.cuve_id, "date": "2026-11-01",
+            "cuve_id": pytest.cuve_id, "date": _d(8),
             "nb_bouteilles": 1000, "format_l": 0.75, "lot": "TEST_L1"
         })
         assert r.status_code == 200

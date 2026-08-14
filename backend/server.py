@@ -400,13 +400,45 @@ def tav_estime(cuve, releves):
     return round((di - rs[-1]["densite"]) / 7.6, 1)
 
 
-async def vinif_courante(cuve):
+def check_date(date: str, vinif=None, label="cette saisie", dernier_fin=None):
+    """Verrouillages temporels : pas de saisie dans le futur ni avant le début du cycle."""
+    auj = iso(NOW())[:10]
+    if date > auj:
+        raise HTTPException(status_code=400, detail=f"Date dans le futur : impossible d'enregistrer {label} après aujourd'hui ({auj})")
+    if vinif:
+        if vinif.get("cloturee"):
+            raise HTTPException(status_code=400,
+                                detail=f"Cycle clôturé le {vinif.get('date_fin')} : plus aucune saisie possible sur ce lot")
+        debut = vinif.get("date_debut")
+        if debut and date < debut:
+            raise HTTPException(status_code=400,
+                                detail=f"Date antérieure à la mise en cuve ({debut}) : impossible d'enregistrer {label} le {date}")
+        fin = vinif.get("date_fin")
+        if fin and date > fin:
+            raise HTTPException(status_code=400,
+                                detail=f"Date postérieure à la fin du cycle ({fin})")
+    if dernier_fin and date <= dernier_fin:
+        raise HTTPException(status_code=400,
+                            detail=f"Le lot précédent de cette cuve a été mis en bouteille le {dernier_fin} : "
+                                   f"impossible d'enregistrer {label} à cette date")
+
+
+async def dernier_lot_clos(cuve_id, user_id):
+    """Date de mise en bouteille du dernier lot clôturé de la cuve."""
+    last = await db.vinifications.find(
+        {"cuve_id": cuve_id, "user_id": user_id, "cloturee": True}, {"_id": 0}
+    ).sort("date_fin", -1).to_list(1)
+    return last[0].get("date_fin") if last else None
+
+
+async def vinif_courante(cuve, date=None):
     """Cycle de vinification en cours dans la cuve, créé à la volée si besoin."""
     vid = cuve.get("vinification_id")
     if vid:
         v = await db.vinifications.find_one({"id": vid}, {"_id": 0})
         if v:
             return v
+    debut = cuve.get("date_remplissage") or date or iso(NOW())[:10]
     v = Vinification(
         user_id=cuve.get("user_id"),
         nom=f"{cuve['nom']} · {cuve.get('cepage') or 'lot'} {cuve.get('millesime') or NOW().year}",
@@ -415,9 +447,9 @@ async def vinif_courante(cuve):
         volume_hl=cuve.get("volume_hl") or 0,
         densite_initiale=cuve.get("densite_initiale"),
         statut=cuve.get("statut") if cuve.get("statut") != "vide" else "fa",
-        date_debut=cuve.get("date_remplissage") or iso(NOW())[:10],
+        date_debut=debut,
         parcours=[{"cuve_id": cuve["id"], "cuve_nom": cuve["nom"],
-                   "date": cuve.get("date_remplissage") or iso(NOW())[:10],
+                   "date": debut,
                    "motif": "début de suivi"}],
     ).model_dump()
     await db.vinifications.insert_one(v)
@@ -491,6 +523,7 @@ async def delete_parcelle(pid: str, user: User = Depends(get_current_user)):
 
 @api_router.post("/maturites", response_model=Maturite)
 async def create_maturite(body: MaturiteCreate, user: User = Depends(get_current_user)):
+    check_date(body.date, None, "cette analyse de maturité")
     m = Maturite(**body.model_dump(), user_id=user.user_id)
     if m.tav_potentiel is None and m.sucre_gl:
         m.tav_potentiel = round(m.sucre_gl / 16.83, 1)
@@ -588,7 +621,7 @@ async def get_vinification(vid: str, user: User = Depends(get_current_user)):
     v = await db.vinifications.find_one({"id": vid, "user_id": user.user_id}, {"_id": 0})
     if not v:
         raise HTTPException(status_code=404, detail="Vinification introuvable")
-    f = {"vinification_id": vid}
+    f = {"vinification_id": vid, "user_id": user.user_id}
     return {"vinification": v,
             "releves": await db.releves.find(f, {"_id": 0}).sort("date", 1).to_list(2000),
             "analyses": await db.analyses.find(f, {"_id": 0}).sort("date", -1).to_list(500),
@@ -638,12 +671,16 @@ async def create_vendange(body: VendangeCreate, user: User = Depends(get_current
                             detail=f"Volume trop important : {dispo} hL disponibles dans {cuve['nom']}")
     data = body.model_dump()
     data["millesime"] = body.millesime or parcelle["millesime"]
+    check_date(body.date, None, "cette vendange",
+               await dernier_lot_clos(cuve["id"], user.user_id) if not cuve.get("vinification_id") else None)
     vinif = None
     if cuve.get("vinification_id"):
         vinif = await db.vinifications.find_one({"id": cuve["vinification_id"]}, {"_id": 0})
     if vinif and vinif["millesime"] != data["millesime"]:
         raise HTTPException(status_code=400,
                             detail=f"{cuve['nom']} contient déjà du millésime {vinif['millesime']}")
+    if vinif:
+        check_date(body.date, vinif, "cette vendange")
     if vinif is None:
         vinif = Vinification(
             user_id=user.user_id,
@@ -704,7 +741,10 @@ async def delete_vendange(vid: str, user: User = Depends(get_current_user)):
 @api_router.post("/releves", response_model=Releve)
 async def create_releve(body: ReleveCreate, user: User = Depends(get_current_user)):
     cuve = await cuve_or_404(body.cuve_id, user.user_id)
-    vinif = await vinif_courante(cuve)
+    check_date(body.date, None, "ce relevé",
+               await dernier_lot_clos(cuve["id"], user.user_id) if not cuve.get("vinification_id") else None)
+    vinif = await vinif_courante(cuve, body.date)
+    check_date(body.date, vinif, "ce relevé")
     r = Releve(**body.model_dump(), user_id=user.user_id, vinification_id=vinif["id"])
     await db.releves.insert_one(r.model_dump())
     return r
@@ -731,7 +771,10 @@ async def delete_releve(rid: str, user: User = Depends(get_current_user)):
 @api_router.post("/analyses", response_model=Analyse)
 async def create_analyse(body: AnalyseCreate, user: User = Depends(get_current_user)):
     cuve = await cuve_or_404(body.cuve_id, user.user_id)
-    vinif = await vinif_courante(cuve)
+    check_date(body.date, None, "cette analyse",
+               await dernier_lot_clos(cuve["id"], user.user_id) if not cuve.get("vinification_id") else None)
+    vinif = await vinif_courante(cuve, body.date)
+    check_date(body.date, vinif, "cette analyse")
     a = Analyse(**body.model_dump(), user_id=user.user_id, vinification_id=vinif["id"])
     await db.analyses.insert_one(a.model_dump())
     return a
@@ -774,7 +817,10 @@ async def op_types():
 @api_router.post("/operations", response_model=Operation)
 async def create_operation(body: OperationCreate, user: User = Depends(get_current_user)):
     cuve = await cuve_or_404(body.cuve_id, user.user_id)
-    vinif = await vinif_courante(cuve)
+    check_date(body.date, None, "cette opération",
+               await dernier_lot_clos(cuve["id"], user.user_id) if not cuve.get("vinification_id") else None)
+    vinif = await vinif_courante(cuve, body.date)
+    check_date(body.date, vinif, "cette opération")
     volume_source = cuve.get("volume_hl") or 0
     perte = body.perte_lies_hl or 0
     if perte > volume_source:
@@ -845,7 +891,9 @@ async def create_embouteillage(body: EmbouteillageCreate, user: User = Depends(g
     if not cuve.get("vinification_id") and not (cuve.get("volume_hl") or 0):
         raise HTTPException(status_code=400,
                             detail=f"{cuve['nom']} est vide : rien à mettre en bouteille")
+    check_date(body.date, None, "cette mise en bouteille")
     vinif = await vinif_courante(cuve)
+    check_date(body.date, vinif, "cette mise en bouteille")
     e = Embouteillage(**body.model_dump(), user_id=user.user_id, vinification_id=vinif["id"])
     e.volume_hl = round(e.nb_bouteilles * e.format_l / 100, 2)
     await db.embouteillages.insert_one(e.model_dump())

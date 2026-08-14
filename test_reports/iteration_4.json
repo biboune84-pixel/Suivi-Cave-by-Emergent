@@ -1,0 +1,72 @@
+{
+  "summary": "Itération 4 testée (backend + frontend). Backend : nouvelle suite /app/backend/tests/test_iteration4.py (22 tests) + /app/backend/tests/test_iteration4_bugs.py (2 tests) exécutées avec la suite existante => 83 passés / 1 échec sur 84. Verrouillages validés : refus 400 'Date antérieure à la mise en cuve (YYYY-MM-DD)' pour relevé/analyse/opération/embouteillage/2e vendange datés avant date_debut ; refus 400 'Date dans le futur' pour relevé/analyse/opération/embouteillage/vendange/maturité ; saisie le jour même de la mise en cuve acceptée ; aucun effet de bord sur refus (cuve non vidée par un embouteillage refusé, volume inchangé, maturité non créée) ; cycle clôturé après embouteillage (cloturee=true, date_fin) et réouverture d'un NOUVEAU cycle daté du jour de saisie avec isolation des relevés ; cycle créé à la volée avec date_debut = date de la saisie (saisie postérieure OK, antérieure refusée) ; GET /vinifications (+filtre millésime), GET /vinifications/{id} complet (relevés/analyses/opérations/vendanges/embouteillages/parcours, pas de _id), 404 id inconnu, 401 sans token / token invalide. Frontend (Playwright 1920x1080 + 390x844) : onglet Vinifications => 2 cycles cliquables (vinif-{id}) qui ouvrent /vinifications/:id ; page détail complète (en-tête, 4 stats, vinif-parcours, vinif-vendanges, vinif-courbe, vinif-releves, vinif-operations, vinif-analyses, vinif-embouteillages) + retour vignoble OK ; max=2026-08-14 présent sur les dates de CuveDetail (relevé), vendange-date-input et maturite-date-input ; toast d'erreur explicite en bas d'écran ('Date antérieure à la mise en cuve (2026-08-05) : impossible d'enregistrer ce relevé le 2026-08-01') sans création du relevé ; mobile 390px sans débordement horizontal. 1 BUG BACKEND CRITIQUE trouvé : une saisie refusée (date future) crée quand même un cycle daté dans le futur et verrouille définitivement la cuve.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/releves, /api/analyses, /api/operations",
+        "issue": "vinif_courante(cuve, date) crée et rattache le cycle AVANT l'appel à check_date(). Une saisie datée dans le futur sur une cuve sans cycle est bien refusée (400 'Date dans le futur') mais laisse un cycle orphelin avec date_debut = date future rattaché à la cuve (cuve.vinification_id renseigné). Conséquence : la cuve est ensuite VERROUILLÉE — toute saisie valide du jour est refusée avec 400 'Date antérieure à la mise en cuve (2026-08-24)'. Reproduit : POST /releves date=2026-08-24 -> 400, puis POST /releves date=2026-08-14 -> 400. Le cycle fantôme pollue aussi GET /api/vinifications, l'onglet Vinifications et dashboard.nb_vinifications. Test : tests/test_iteration4_bugs.py::TestBugEffetDeBord::test_relevé_futur_verrouille_definitivement_la_cuve (script manuel : /app/tests/check_orphan_cycle.py). Correctif attendu : valider la date (au moins le contrôle 'futur') AVANT toute création/écriture, ou créer le cycle uniquement après validation complète.",
+        "priority": "CRITICAL"
+      }
+    ],
+    "minor": [
+      {
+        "endpoint": "POST /api/releves (après clôture)",
+        "issue": "Après une mise en bouteille au 2026-08-11, une nouvelle saisie datée du 2026-08-10 est acceptée et ouvre un cycle avec date_debut antérieur à la clôture du lot précédent sur la même cuve (chevauchement chronologique dans une même cuve). À arbitrer côté produit : refuser toute saisie antérieure à la date_fin du dernier cycle clôturé de la cuve."
+      },
+      {
+        "endpoint": "GET /api/vinifications/{id}",
+        "issue": "Les sous-requêtes relevés/analyses/opérations/vendanges/embouteillages filtrent uniquement sur vinification_id sans user_id (le cycle lui-même est bien filtré par user_id, donc risque faible, mais incohérent avec le reste du code)."
+      },
+      {
+        "endpoint": "POST /api/operations",
+        "issue": "check_date est appelé après vinif_courante ; même effet de bord potentiel que le bug critique lors d'une opération future sur cuve vide."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {
+        "screen": "Vignoble ▸ Vinifications",
+        "issues": ["La période d'un cycle en cours s'affiche '2026-08-08 → …' (ellipse) alors que la page détail affiche 'en cours' : harmoniser le libellé."]
+      },
+      {
+        "screen": "CuveDetail / Vignoble (dialogues)",
+        "issues": ["Les champs date utilisent le picker natif du navigateur (input type=date avec max) et non le composant calendrier shadcn ; cohérent avec la demande (attribut max) mais visuellement différent du reste de l'UI.", "Les inputs date des dialogues de CuveDetail n'ont pas de data-testid (relevé/opération/analyse/embouteillage) — sélection possible uniquement via 'div[role=dialog] input[type=date]'."]
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration4.py",
+    "/app/backend/tests/test_iteration4_bugs.py",
+    "/app/tests/check_orphan_cycle.py",
+    "/app/tests/cleanup_iter4.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "CRITIQUE : appeler check_date() (au moins le contrôle date future) AVANT vinif_courante() dans create_releve/create_analyse/create_operation afin qu'une saisie refusée ne crée aucun cycle ; sinon la cuve reste verrouillée avec un cycle daté dans le futur.",
+    "Décider si une saisie antérieure à la date_fin du dernier cycle clôturé d'une cuve doit être refusée (chevauchement de lots).",
+    "Ajouter user_id aux sous-requêtes de GET /api/vinifications/{id}.",
+    "Ajouter des data-testid sur les inputs date des dialogues de CuveDetail (releve-date-input, operation-date-input, analyse-date-input, embouteillage-date-input).",
+    "Harmoniser l'affichage '…' vs 'en cours' dans la liste des vinifications."
+  ],
+  "critical_code_review_comments": [
+    "server.py create_releve/create_analyse/create_operation : effet de bord d'écriture avant validation (vinif_courante insère un document puis check_date lève 400) — invariant 'pas d'écriture sur requête invalide' cassé.",
+    "check_date() ne compare pas la date de saisie à la date_fin du dernier cycle clôturé de la cuve, ce qui autorise des cycles qui se chevauchent dans la même cuve.",
+    "server.py atteint 998 lignes : envisager un découpage (routers cuves / vinifications / saisies) pour rester sous 700 lignes."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration4.py",
+    "/app/backend/tests/test_iteration4_bugs.py",
+    "/app/tests/check_orphan_cycle.py",
+    "/app/tests/cleanup_iter4.py"
+  ],
+  "success_rate": {"backend": "98% (83/84 tests, 1 bug critique)", "frontend": "100% des scénarios itération 4 vérifiés"},
+  "seed_data_creation": "Cuves/parcelles TEST4_* créées puis supprimées par les fixtures ; nettoyage vérifié : il reste uniquement Cuve 1 (45 hL fa), Cuve 2 (22 hL fa), Foudre 3 (vide), parcelles Les Graves / Coteau Nord, 2 vinifications (aucune orpheline).",
+  "should_call_test_agent_after_fix": true,
+  "should_main_agent_self_test": false,
+  "test_credentials": "Bearer test_session_vigneron_2026 / cookie session_token (fichier /app/memory/test_credentials.md à jour)",
+  "context_for_next_testing_agent": "Date système 2026-08-14 ; utilisez toujours le helper _d(n) (dates relatives). Suite it.4 : /app/backend/tests/test_iteration4.py (verrous chronologiques + historique de cycle) et test_iteration4_bugs.py (reproduction du bug de cycle orphelin — le test échouera jusqu'au correctif). Après correctif, revérifier : (1) POST /releves date future sur cuve vide => 400 ET cuve.vinification_id reste null, (2) une saisie du jour reste acceptée après un refus, (3) aucune vinification orpheline dans GET /api/vinifications (script /app/tests/cleanup_iter4.py).",
+  "rca_of_the_issue": "Dans create_releve/create_analyse/create_operation, vinif_courante(cuve, body.date) est exécuté avant check_date(). Sur une cuve sans cycle, cette fonction insère une Vinification avec date_debut = date_remplissage or date fournie, puis met à jour cuve.vinification_id. check_date lève ensuite 400 pour date future, mais l'insertion n'est pas annulée (pas de transaction) : le cycle reste avec une date_debut future et bloque toutes les saisies ultérieures (date < date_debut)."
+}

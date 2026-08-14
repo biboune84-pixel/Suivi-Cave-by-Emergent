@@ -8,6 +8,7 @@ import Login from "@/pages/Login";
 import Cuves from "@/pages/Cuves";
 import CuveDetail from "@/pages/CuveDetail";
 import Vignoble from "@/pages/Vignoble";
+import VinificationDetail from "@/pages/VinificationDetail";
 import Assistant from "@/pages/Assistant";
 import "@/App.css";
 
@@ -37,6 +38,7 @@ function AppRouter() {
       <Route path="/cuves" element={<Protected><Cuves /></Protected>} />
       <Route path="/cuves/:id" element={<Protected><CuveDetail /></Protected>} />
       <Route path="/vignoble" element={<Protected><Vignoble /></Protected>} />
+      <Route path="/vinifications/:id" element={<Protected><VinificationDetail /></Protected>} />
       <Route path="/assistant" element={<Protected><Assistant /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

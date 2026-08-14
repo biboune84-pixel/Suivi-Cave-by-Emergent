@@ -284,7 +284,7 @@ export default function CuveDetail() {
                   <DialogDescription>Densité et température du jour pour {c.nom}.</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4">
-                  <F label="Date" type="date" value={rel.date} onChange={(e) => setRel({ ...rel, date: e.target.value })} />
+                  <F label="Date" data-testid="releve-date-input" type="date" max={today()} value={rel.date} onChange={(e) => setRel({ ...rel, date: e.target.value })} />
                   <F label="Densité" data-testid="releve-densite-input" type="number" placeholder="1045" value={rel.densite} onChange={(e) => setRel({ ...rel, densite: e.target.value })} />
                   <F label="Température (°C)" data-testid="releve-temperature-input" type="number" placeholder="26.5" value={rel.temperature} onChange={(e) => setRel({ ...rel, temperature: e.target.value })} />
                   <div><Label className="text-xs text-muted-foreground">Notes</Label><Textarea value={rel.notes} onChange={(e) => setRel({ ...rel, notes: e.target.value })} /></div>
@@ -312,7 +312,7 @@ export default function CuveDetail() {
                       </SelectContent>
                     </Select>
                   </div>
-                  <F label="Date" type="date" value={ope.date} onChange={(e) => setOpe({ ...ope, date: e.target.value })} />
+                  <F label="Date" data-testid="operation-date-input" type="date" max={today()} value={ope.date} onChange={(e) => setOpe({ ...ope, date: e.target.value })} />
                   <div className="grid grid-cols-2 gap-3">
                     <F label="Durée (min)" type="number" value={ope.duree_min} onChange={(e) => setOpe({ ...ope, duree_min: e.target.value })} />
                     <F label="Volume (hL)" type="number" value={ope.volume_hl} onChange={(e) => setOpe({ ...ope, volume_hl: e.target.value })} />
@@ -363,7 +363,7 @@ export default function CuveDetail() {
                   <DialogDescription>Analyse ponctuelle sur la cuve {c.nom}.</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4">
-                  <F label="Date" type="date" value={ana.date} onChange={(e) => setAna({ ...ana, date: e.target.value })} />
+                  <F label="Date" data-testid="analyse-date-input" type="date" max={today()} value={ana.date} onChange={(e) => setAna({ ...ana, date: e.target.value })} />
                   <div className="grid grid-cols-2 gap-3">
                     <F label="TAV (%vol)" data-testid="analyse-tav-input" type="number" value={ana.tav} onChange={(e) => setAna({ ...ana, tav: e.target.value })} />
                     <F label="Sucres rés. (g/L)" data-testid="analyse-sucres-input" type="number" value={ana.sucres_residuels} onChange={(e) => setAna({ ...ana, sucres_residuels: e.target.value })} />
@@ -390,7 +390,7 @@ export default function CuveDetail() {
                   <DialogDescription>Clôture le cycle de vinification ; la cuve sera vidée et disponible.</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4">
-                  <F label="Date" type="date" value={emb.date} onChange={(e) => setEmb({ ...emb, date: e.target.value })} />
+                  <F label="Date" data-testid="embouteillage-date-input" type="date" max={today()} value={emb.date} onChange={(e) => setEmb({ ...emb, date: e.target.value })} />
                   <F label="Nombre de bouteilles" data-testid="emb-nb-input" type="number" value={emb.nb_bouteilles} onChange={(e) => setEmb({ ...emb, nb_bouteilles: e.target.value })} />
                   <F label="Format (L)" type="number" value={emb.format_l} onChange={(e) => setEmb({ ...emb, format_l: e.target.value })} />
                   <div><Label className="text-xs text-muted-foreground">N° de lot</Label><Input value={emb.lot} onChange={(e) => setEmb({ ...emb, lot: e.target.value })} /></div>

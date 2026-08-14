@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus, Sprout, FlaskConical, Trash2, Pencil } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Plus, Sprout, FlaskConical, Trash2, Pencil, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
-import { api, dateMillesime, errMsg } from "@/lib/api";
+import { api, dateMillesime, errMsg, today as todayStr } from "@/lib/api";
 import { useMillesime } from "@/context/MillesimeContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -237,7 +238,8 @@ export default function Vignoble() {
         <TabsContent value="vinifications" className="mt-6">
           <div className="space-y-3" data-testid="vinifications-list">
             {vinifications.map((v) => (
-              <div key={v.id} className="p-4 rounded-lg border border-border bg-card" data-testid={`vinif-${v.id}`}>
+              <Link key={v.id} to={`/vinifications/${v.id}`} data-testid={`vinif-${v.id}`}
+                className="lift block p-4 rounded-lg border border-border bg-card">
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                   <span className="text-sm font-medium">{v.nom}</span>
                   <span className={`text-xs ${v.cloturee ? "text-muted-foreground" : "text-blue-400"}`}>
@@ -245,13 +247,14 @@ export default function Vignoble() {
                   </span>
                   <span className="num text-sm text-accent">{v.volume_hl} hL</span>
                   <span className="num text-xs text-muted-foreground">
-                    {v.date_debut} → {v.date_fin || "…"}
+                    {v.date_debut} → {v.date_fin || "en cours"}
                   </span>
+                  <ChevronRight className="ml-auto h-4 w-4 text-muted-foreground" />
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
                   Parcours : {v.parcours.map((p) => `${p.cuve_nom} (${p.motif})`).join(" → ")}
                 </p>
-              </div>
+              </Link>
             ))}
             {vinifications.length === 0 && (
               <p className="text-sm text-muted-foreground">Aucun cycle de vinification pour ce millésime.</p>
@@ -293,7 +296,7 @@ export default function Vignoble() {
                 </SelectContent>
               </Select>
             </div>
-            <F label="Date" data-testid="maturite-date-input" type="date" value={m.date} onChange={(e) => setM({ ...m, date: e.target.value })} />
+            <F label="Date" data-testid="maturite-date-input" type="date" max={todayStr()} value={m.date} onChange={(e) => setM({ ...m, date: e.target.value })} />
             <div className="grid grid-cols-2 gap-3">
               <F label="Sucres (g/L)" data-testid="maturite-sucre-input" type="number" value={m.sucre_gl} onChange={(e) => setM({ ...m, sucre_gl: e.target.value })} />
               <F label="Acidité tot. (g/L H₂SO₄)" type="number" value={m.acidite_totale} onChange={(e) => setM({ ...m, acidite_totale: e.target.value })} />
@@ -341,7 +344,7 @@ export default function Vignoble() {
                 </p>
               )}
             </div>
-            <F label="Date" type="date" value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} />
+            <F label="Date" data-testid="vendange-date-input" type="date" max={todayStr()} value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} />
             <div className="grid grid-cols-2 gap-3">
               <F label="Volume (hL)" data-testid="vendange-volume-input" type="number" value={v.volume_hl} onChange={(e) => setV({ ...v, volume_hl: e.target.value })} />
               <F label="Poids (kg) — optionnel" data-testid="vendange-poids-input" type="number" value={v.poids_kg} onChange={(e) => setV({ ...v, poids_kg: e.target.value })} />
