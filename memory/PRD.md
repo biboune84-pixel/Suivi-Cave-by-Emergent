@@ -3,39 +3,46 @@
 ## Problème initial (verbatim)
 Créer une application web qui fonctionne sur mobile et tablette : Une application qui permet au vigneron de suivre ses vendanges. Le workflow est de la prise de maturité (intégration de résultats de laboratoire), vendanges, mise en cuves, relevé quotidien des densité et température, entrée ponctuelle de résultat de laboratoire, action humaine sur les cuves (remontage, ajout de produit et tout autre opération qui se fait dans les caves), suivi de la fermentation alcoolique, suivi des fermentations malolactiques, suivi de soutirages, perte de lies etc jusqu'a fin du processus clos par une mise en bouteille (déclaratif seulement).
 
-## Demandes ultérieures
-- Itération 2 : CRUD complet cuves/parcelles/analyses ; poids de vendange optionnel ; interdiction d'ajouter une vendange dans une cuve pleine ; mise en bouteille qui vide la cuve et la rend disponible ; gestion par millésime (défaut 2026, 2027 l'année suivante, pas de rattrapage de données).
-- Itération 3 : cycles de vinification isolés (une nouvelle vendange dans une cuve vidée ne doit pas hériter des données du cycle précédent, tout en conservant l'historique) ; soutirage transférant le vin d'une cuve à l'autre avec logique de volume (50 hL − 1 hL de lies = 49 hL).
+## Demandes complémentaires (itération 2)
+CRUD complet sur les cuves, les parcelles et les analyses. Le poids n'est pas obligatoire à l'entrée d'une vendange. Lorsque la cuve est pleine on ne peut pas ajouter de vendange. Lorsque la cuve est embouteillée elle est vidée et disponible pour d'autres vendanges. La gestion doit se faire par millésime (2026 par défaut, 2027 l'année prochaine, pas de rattrapage de données).
 
 ## Choix utilisateur
-- Auth : Google (Emergent-managed) · Labo : saisie manuelle · IA : assistant œnologue (Claude Sonnet 4.6)
+- Auth : Google (Emergent-managed)
+- Résultats labo : saisie manuelle
+- IA : assistant œnologue (Claude Sonnet 4.6 via EMERGENT_LLM_KEY)
+- MVP : cuves + relevés quotidiens + fermentation d'abord
 - Design : thème sombre obsidienne/bordeaux, Outfit + Inter + JetBrains Mono
 
 ## Architecture
 - Backend FastAPI (`/app/backend/server.py`), routes `/api/*`, MongoDB (motor), isolation par `user_id`
-- Collections : users, user_sessions, millesimes, parcelles, maturites, cuves, **vinifications**, vendanges, releves, analyses, operations, embouteillages, chat_messages
-- Modèle clé : `Vinification` = cycle (lot) avec `parcours` (suivi des cuves traversées), `cloturee`, `date_debut/date_fin`. Relevés, analyses, opérations et vendanges portent `vinification_id` : c'est le filtre du cycle courant. La cuve porte `vinification_id` (null = vide et disponible).
-- Frontend React 19 + Tailwind + shadcn/ui + Recharts : Login, Cuves, CuveDetail (courbe/relevés/opérations/analyses/historique), Vignoble (parcelles/maturité/vendanges/vinifications), Assistant. Sélecteur de millésime global (MillesimeContext + localStorage + POST /api/millesimes).
+- Collections : users, user_sessions, millesimes, parcelles, maturites, cuves, vinifications, vendanges, releves, analyses, operations, embouteillages, chat_messages
+- Modèle clé : `Vinification` = un cycle/lot (mise en cuve → mise en bouteille). Relevés, analyses et opérations sont rattachés au cycle, ce qui isole les lots successifs d'une même cuve et conserve l'historique.
+- Frontend React 19 + Tailwind + shadcn/ui + Recharts. Contexte `MillesimeContext` (persistance localStorage + `/api/millesimes`)
+- Pages : Login, Cuves, CuveDetail, Vignoble, Assistant
 
 ## Personas
 - Vigneron / chef de cave : saisie rapide au chai sur tablette ou mobile (cibles tactiles ≥44px)
-- Œnologue : lecture des analyses, courbes et historique des lots
+- Œnologue : lecture des analyses, courbes et historique des cycles
 
-## Implémenté (juin 2026)
+## Implémenté
+### Itération 1 (juin 2026)
 - Auth Google Emergent (cookie httpOnly 7j), isolation des données
-- Parcelles + contrôles de maturité (TAV potentiel auto), CRUD complet
-- Vendanges : poids optionnel, contrôle de capacité, contrôle de millésime, ouverture/alimentation d'un cycle
-- Cuves : CRUD complet, statuts (vide → FA → FML → élevage), filtrage par millésime
-- Relevés quotidiens + courbe densité/température (cycle courant uniquement)
-- Analyses labo par cuve : CRUD complet
-- Opérations de cave (17 types) ; soutirage/décuvage/pressurage/assemblage/filtration avec **transfert de cuve** : volume transféré = volume − perte de lies, cuve source vidée, cycle et historique déplacés
-- Alertes automatiques : fermentation bloquée, fermentation rapide, températures extrêmes, fin de FA
-- Mise en bouteille déclarative : clôture le cycle, vide la cuve
-- Historique : onglet Historique par cuve, onglet Vinifications par millésime, `GET /api/vinifications/{id}`
-- Assistant IA œnologue en streaming avec contexte cuve
-- Tests : 59/59 pytest verts (`/app/backend/tests/`), scénario de référence `/app/scripts/scenario_cycles.sh`
+- Parcelles, contrôles de maturité (TAV potentiel auto), vendanges/mise en cuve
+- Cuves : dashboard, statuts, détail, relevés quotidiens + courbe densité/température
+- Analyses labo par cuve, opérations de cave (17 types, perte de lies)
+- Alertes automatiques (fermentation bloquée/rapide, températures, fin de FA)
+- Mise en bouteille déclarative, assistant IA streaming
+### Itération 2-3 (juin 2026)
+- CRUD complet cuves / parcelles / analyses / maturités (PUT + DELETE + UI)
+- Poids de vendange optionnel ; refus si cuve pleine ou volume > place disponible
+- Embouteillage → cuve vidée, cycle clôturé, cuve réutilisable (autre millésime inclus)
+- Gestion par millésime : sélecteur persistant, création du millésime suivant, filtrage cuves/parcelles/vendanges/dashboard
+- Cycles de vinification : isolation des lots, onglet Historique, transfert entre cuves (soutirage)
+- Saisie possible sur une cuve sans vendange (cycle créé à la volée)
+- Suppression de vendange → cuve réinitialisée ; cascade complète à la suppression d'une cuve
+- 59 tests backend verts (`/app/backend/tests/`)
 
 ## Backlog priorisé
-- P0 : suivi FML dédié (courbe acide malique, seuil < 0,2 g/L), export PDF/CSV du carnet par cycle
-- P1 : assemblage de plusieurs cuves vers une seule (transfert multi-sources), planning des remontages avec rappels
-- P2 : import CSV labo, calendrier shadcn pour les dates, photos, multi-utilisateurs par domaine (rôles)
+- P0 : suivi FML dédié (courbe acide malique, seuil < 0,2 g/L), export PDF/CSV du carnet de cave
+- P1 : rappels/planning des remontages, assemblages multi-cuves, comparaison inter-millésimes
+- P2 : import CSV labo, photos de cuves, rôles multi-utilisateurs par domaine, calendrier shadcn pour les dates

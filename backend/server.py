@@ -368,6 +368,14 @@ def analyse_fermentation(releves, cuve):
     """Règles simples: vitesse, stagnation, température."""
     alerts = []
     rs = sorted(releves, key=lambda r: r["date"])
+    if rs:
+        last = rs[-1]
+        if last["temperature"] > 30:
+            alerts.append({"niveau": "danger", "titre": "Température élevée",
+                           "message": f"{last['temperature']:.1f} °C — risque d'arrêt de fermentation. Refroidir la cuve."})
+        elif last["temperature"] < 14 and cuve.get("statut") == "fa":
+            alerts.append({"niveau": "warning", "titre": "Température basse",
+                           "message": f"{last['temperature']:.1f} °C — fermentation ralentie."})
     if len(rs) >= 2:
         last, prev = rs[-1], rs[-2]
         delta = prev["densite"] - last["densite"]
@@ -378,12 +386,6 @@ def analyse_fermentation(releves, cuve):
             if delta > 15:
                 alerts.append({"niveau": "warning", "titre": "Fermentation très rapide",
                                "message": f"Chute de {delta:.0f} points de densité. Surveiller la température et envisager un refroidissement."})
-        if last["temperature"] > 30:
-            alerts.append({"niveau": "danger", "titre": "Température élevée",
-                           "message": f"{last['temperature']:.1f} °C — risque d'arrêt de fermentation. Refroidir la cuve."})
-        elif last["temperature"] < 14 and cuve.get("statut") == "fa":
-            alerts.append({"niveau": "warning", "titre": "Température basse",
-                           "message": f"{last['temperature']:.1f} °C — fermentation ralentie."})
     if rs and rs[-1]["densite"] <= 995 and cuve.get("statut") == "fa":
         alerts.append({"niveau": "info", "titre": "Fin de fermentation alcoolique probable",
                        "message": "Densité sous 995. Confirmer par une analyse de sucres résiduels (< 2 g/L)."})
@@ -399,14 +401,29 @@ def tav_estime(cuve, releves):
 
 
 async def vinif_courante(cuve):
-    """Cycle de vinification en cours dans la cuve. La cuve doit être remplie."""
+    """Cycle de vinification en cours dans la cuve, créé à la volée si besoin."""
     vid = cuve.get("vinification_id")
     if vid:
         v = await db.vinifications.find_one({"id": vid}, {"_id": 0})
         if v:
             return v
-    raise HTTPException(status_code=400,
-                        detail=f"{cuve['nom']} est vide : enregistrez une vendange ou un soutirage entrant")
+    v = Vinification(
+        user_id=cuve.get("user_id"),
+        nom=f"{cuve['nom']} · {cuve.get('cepage') or 'lot'} {cuve.get('millesime') or NOW().year}",
+        millesime=cuve.get("millesime") or NOW().year,
+        cuve_id=cuve["id"], cepage=cuve.get("cepage"),
+        volume_hl=cuve.get("volume_hl") or 0,
+        densite_initiale=cuve.get("densite_initiale"),
+        statut=cuve.get("statut") if cuve.get("statut") != "vide" else "fa",
+        date_debut=cuve.get("date_remplissage") or iso(NOW())[:10],
+        parcours=[{"cuve_id": cuve["id"], "cuve_nom": cuve["nom"],
+                   "date": cuve.get("date_remplissage") or iso(NOW())[:10],
+                   "motif": "début de suivi"}],
+    ).model_dump()
+    await db.vinifications.insert_one(v)
+    await db.cuves.update_one({"id": cuve["id"]}, {"$set": {"vinification_id": v["id"]}})
+    cuve["vinification_id"] = v["id"]
+    return v
 
 
 def vider_cuve():
@@ -444,6 +461,15 @@ async def add_millesime(body: dict, user: User = Depends(get_current_user)):
     annee = int(body["annee"])
     await db.millesimes.update_one({"user_id": user.user_id, "annee": annee},
                                   {"$setOnInsert": {"created_at": iso(NOW())}}, upsert=True)
+    return await list_millesimes(user)
+
+
+@api_router.delete("/millesimes/{annee}")
+async def delete_millesime(annee: int, user: User = Depends(get_current_user)):
+    for col, field in [(db.parcelles, "millesime"), (db.vendanges, "millesime"), (db.cuves, "millesime")]:
+        if await col.count_documents({"user_id": user.user_id, field: annee}):
+            raise HTTPException(status_code=400, detail=f"Le millésime {annee} contient des données")
+    await db.millesimes.delete_one({"user_id": user.user_id, "annee": annee})
     return await list_millesimes(user)
 
 
@@ -518,7 +544,7 @@ async def list_cuves(millesime: Optional[int] = None, user: User = Depends(get_c
     out = []
     for c in cuves:
         vid = c.get("vinification_id")
-        releves = await db.releves.find({"vinification_id": vid}, {"_id": 0}).sort("date", 1).to_list(1000) if vid else []
+        releves = await db.releves.find({"vinification_id": vid, "user_id": user.user_id}, {"_id": 0}).sort("date", 1).to_list(1000) if vid else []
         last = releves[-1] if releves else None
         out.append({**c, "dernier_releve": last, "nb_releves": len(releves),
                     "tav_estime": tav_estime(c, releves),
@@ -531,7 +557,7 @@ async def get_cuve(cid: str, user: User = Depends(get_current_user)):
     c = await cuve_or_404(cid, user.user_id)
     vid = c.get("vinification_id")
     vinif = await db.vinifications.find_one({"id": vid}, {"_id": 0}) if vid else None
-    f = {"vinification_id": vid} if vid else {"id": "__none__"}
+    f = {"vinification_id": vid, "user_id": user.user_id} if vid else {"id": "__none__"}
     releves = await db.releves.find(f, {"_id": 0}).sort("date", 1).to_list(2000) if vid else []
     analyses = await db.analyses.find(f, {"_id": 0}).sort("date", -1).to_list(500) if vid else []
     operations = await db.operations.find(f, {"_id": 0}).sort("date", -1).to_list(1000) if vid else []
@@ -585,9 +611,13 @@ async def update_cuve(cid: str, body: CuveUpdate, user: User = Depends(get_curre
 
 @api_router.delete("/cuves/{cid}")
 async def delete_cuve(cid: str, user: User = Depends(get_current_user)):
+    vinifs = await db.vinifications.find({"cuve_id": cid, "user_id": user.user_id}, {"_id": 0}).to_list(500)
+    vids = [v["id"] for v in vinifs]
     await db.cuves.delete_one({"id": cid, "user_id": user.user_id})
+    await db.vinifications.delete_many({"cuve_id": cid, "user_id": user.user_id})
     for col in [db.releves, db.analyses, db.operations, db.vendanges, db.embouteillages]:
-        await col.delete_many({"cuve_id": cid, "user_id": user.user_id})
+        await col.delete_many({"$or": [{"cuve_id": cid}, {"vinification_id": {"$in": vids}}],
+                               "user_id": user.user_id})
     return {"ok": True}
 
 
@@ -812,6 +842,9 @@ async def delete_operation(oid: str, user: User = Depends(get_current_user)):
 @api_router.post("/embouteillages", response_model=Embouteillage)
 async def create_embouteillage(body: EmbouteillageCreate, user: User = Depends(get_current_user)):
     cuve = await cuve_or_404(body.cuve_id, user.user_id)
+    if not cuve.get("vinification_id") and not (cuve.get("volume_hl") or 0):
+        raise HTTPException(status_code=400,
+                            detail=f"{cuve['nom']} est vide : rien à mettre en bouteille")
     vinif = await vinif_courante(cuve)
     e = Embouteillage(**body.model_dump(), user_id=user.user_id, vinification_id=vinif["id"])
     e.volume_hl = round(e.nb_bouteilles * e.format_l / 100, 2)
@@ -874,6 +907,8 @@ async def assistant(body: ChatIn, user: User = Depends(get_current_user)):
         session_id=session_id,
         system_message=("Tu es un œnologue conseil expert, assistant d'un vigneron pendant les vendanges. "
                         "Tu réponds en français, de façon concise et opérationnelle (puces courtes). "
+                        "IMPORTANT : réponds en texte brut, SANS markdown (pas de #, ##, **, ---, ni tableaux). "
+                        "Utilise des tirets simples pour les listes et des majuscules pour les titres de section. "
                         "Tu t'appuies sur les données de cuve fournies (densité, température, analyses, opérations) "
                         "pour détecter fermentations lentes/bloquées, risques thermiques, déviations d'acidité volatile, "
                         "et proposer des actions concrètes (remontage, nutriments, ensemencement, SO2, soutirage). "

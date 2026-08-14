@@ -1,0 +1,53 @@
+{
+  "summary": "Itération 3 : vérification des 6 correctifs + non-régression. Backend : 59/59 tests pytest verts (14 nouveaux tests dans test_iteration3.py : POST/GET /millesimes persistant et idempotent, DELETE vendange -> reset complet de la cuve + suppression du cycle, isolation stricte des lots après embouteillage (relevés/analyses/opérations/alertes/tav vides sur le nouveau cycle, ancien cycle consultable via /vinifications et /vinifications/{id}), création à la volée du cycle sur relevé/analyse/opération/embouteillage d'une cuve vide, soutirage avec perte + transfert (cuve source vidée, parcours mis à jour), refus 400 cuve pleine et millésime différent, poids optionnel, dashboard par millésime, 401 sans token/token invalide). Frontend (Playwright 1920x1080 + 390x844) : FIX1 OK (création 2028 puis reload -> sélecteur affiche 2028, GET /millesimes = [2028,2027,2026]), FIX2 OK (carte repasse à 'Vide' 0 hL, dens/temp/TAV '—', bannière 'Cuve vide et disponible', plus de cycle en cours), FIX3 OK (après embouteillage + vendange 2027 : aucun relevé/analyse/alerte de l'ancien lot, cycle 'Merlot 2027', ancien lot dans l'onglet Historique), FIX5 OK en desktop (toast à y=1002/1080, header cliquable pendant le toast), assistant IA streaming OK (réponse œnologique en français ~1,6 k caractères), exclusion des cuves pleines du select + badge 'pleine', nav mobile OK. FIX6 seulement partiel et FIX4 non visible en UI (détails ci-dessous).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "DELETE /api/cuves/{id}", "issue": "Pas de cascade sur db.vinifications : après suppression d'une cuve, son/ses cycles restent en base et remontent dans GET /api/vinifications (200 sur /vinifications/{id}) + comptés dans dashboard.nb_vinifications. Reproduit avec /app/tests/check_orphans.py ; 19 vinifications orphelines nettoyées à la main en fin d'itération (aucun endpoint DELETE /vinifications)."},
+      {"endpoint": "DELETE /api/vendanges/{id}", "issue": "Quand le volume retombe à 0, la vinification en cours est supprimée mais les relevés/analyses/opérations rattachés à ce vinification_id restent en base (orphelins, invisibles mais jamais purgés)."},
+      {"endpoint": "GET /api/cuves, GET /api/cuves/{id}", "issue": "Les requêtes releves/analyses/operations/vendanges filtrent uniquement sur vinification_id sans user_id : l'isolation multi-utilisateur repose sur le caractère non devinable de l'id. Ajouter user_id au filtre."},
+      {"endpoint": "GET /api/cuves (alertes)", "issue": "analyse_fermentation n'évalue la température que s'il y a >= 2 relevés : un unique relevé à 33 °C ne déclenche aucune alerte 'Température élevée'."},
+      {"endpoint": "/api/millesimes", "issue": "Pas de DELETE : un millésime créé par erreur (ex. 2028) ne peut plus être retiré depuis l'app."},
+      {"endpoint": "PUT /api/cuves/{id}", "issue": "Rappel itération 2 non traité : upd filtre les None, impossible d'effacer explicitement un champ. Statut 'embouteille' toujours dans le modèle alors que l'embouteillage met 'vide'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Vignoble - dialog Maturité", "issue": "FIX6 partiel : setM(EMPTY_M) (Vignoble.jsx L166) réinitialise la date à today(), donc en millésime 2028 le dialog Maturité propose 2026-08-14 au lieu de 2028-09-15 (le dialog Vendange, lui, est correct : 2028-09-15). Même problème après un enregistrement de vendange : setV({... date: today()}) (L102) écrase dateMillesime.", "selector": "[data-testid=\"maturite-date-input\"]", "priority": "MEDIUM"},
+      {"component": "CuveDetail", "issue": "FIX4 invisible côté UI : `const vide = !c.vinification_id` masque TOUS les boutons de saisie (add-releve-button / add-analyse-button / add-operation-button / add-embouteillage-button = 0 élément) quand la cuve n'a pas de cycle. L'API accepte désormais la saisie (cycle créé à la volée) mais l'utilisateur ne peut toujours pas saisir un relevé sur une cuve sans vendange depuis l'interface.", "selector": "[data-testid=\"cuve-vide-banner\"]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Assistant IA", "issue": "L'historique est stocké sur une session unique par utilisateur (session_id = assist_{user_id}) et rechargé au montage : deux onglets/sessions simultanés mélangent les messages, et si GET /assistant/history répond après l'envoi, les deltas streamés s'ajoutent au dernier message de l'historique (bulle utilisateur manquante, réponse concaténée à l'ancienne). Observé en test : bulle assistant 'Bonjour.## Fermentation bloquée…'. Protéger le setMessages de l'historique (ignorer si un envoi est en cours) et/ou créer une vraie notion de conversation.", "affected_selectors": ["[data-testid=\"assistant-messages\"]", "[data-testid=\"assistant-send-button\"]"]}
+    ],
+    "design_issues": [
+      {"screen": "Assistant", "issues": ["La réponse LLM est affichée en markdown brut ('## Fermentation bloquée', '**Diagnostic prioritaire :**', '---') : ajouter un rendu markdown ou demander du texte simple au modèle"]},
+      {"screen": "Mobile 390px (toasts)", "issues": ["Le toast bottom-center recouvre la barre de navigation fixe du bas (toast y=774-828, nav y=780-844) — la nav reste cliquable mais est masquée ; prévoir un offset (ex. bottom-20) en < sm"]},
+      {"screen": "Dialogs Vendange / Maturité / Relevé", "issues": ["Toujours des <input type=\"date\"> natifs (picker navigateur au format US) au lieu du calendrier shadcn — choix assumé par le dev, signalé pour mémoire"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration3.py", "/app/backend/tests/test_iteration2.py", "/app/backend/tests/test_vendange_api.py", "/app/tests/check_orphans.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Vignoble.jsx : utiliser dateMillesime(millesime) dans EMPTY_M/openMaturite (L166) et dans la réinitialisation post-vendange (L102) au lieu de today()",
+    "CuveDetail.jsx : autoriser la saisie (relevé/analyse/opération) sur une cuve sans cycle — afficher les boutons à côté de la bannière 'Cuve vide et disponible' pour que le FIX4 backend soit réellement utilisable",
+    "delete_cuve : ajouter la cascade sur db.vinifications (et purger les relevés/analyses/opérations orphelins lors de la suppression d'un cycle dans delete_vendange)",
+    "Ajouter user_id aux filtres par vinification_id (list_cuves / get_cuve / get_vinification)",
+    "Assistant.jsx : ne pas écraser les messages avec l'historique pendant un envoi (garde busy / ref) ; rendre le markdown",
+    "Toaster : offset au-dessus de la nav mobile (< sm)",
+    "Optionnel : alerte température dès le 1er relevé ; endpoint DELETE /api/millesimes"
+  ],
+  "critical_code_review_comments": [
+    "DELETE /api/cuves ne purge pas db.vinifications : fuite de données visible côté utilisateur (onglet Vinifications, dashboard.nb_vinifications).",
+    "L'isolation multi-utilisateur des sous-collections repose uniquement sur vinification_id (pas de user_id dans le filtre) — sécurité par obscurité.",
+    "CuveDetail masque la saisie quand vinification_id est null : le correctif backend 'création du cycle à la volée' n'est atteignable que par API.",
+    "Vignoble.jsx duplique la logique de date par défaut (today() vs dateMillesime) en 4 endroits — centraliser dans un helper d'ouverture de dialog.",
+    "server.py = 934 lignes (> 700) : découpage par routers toujours recommandé (choix assumé par le dev)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration3.py", "/app/tests/check_orphans.py"],
+  "success_rate": {"backend": "100% (59/59 pytest)", "frontend": "83% (FIX1/2/3/5 OK, FIX6 partiel, FIX4 non exposé en UI)"},
+  "seed_data_creation": "Créé puis supprimé : cuves TESTUI3_C / UI3B, parcelles TESTUI3_P26 / TESTUI3_P27M / UI3B_P / UI3B_PM, vendanges 2026+2027, relevés, analyse, embouteillage 2600 bt, millésime 2028, ~19 vinifications orphelines purgées en base. ATTENTION : une vendange de démo (Les Graves -> Cuve A, 50 hL du 2026-09-18) a été supprimée par erreur pendant le test (Cuve A était déjà à 0 hL après soutirage, aucun impact sur les volumes). État final en base : cuves Inox 01 / Inox 2 / Cuve A (vide) / Cuve B (fa, 40 hL), parcelles Aire de jeux 2026 + Les Graves 2026/2027, 2 vinifications, 3 vendanges, 0 millésime supplémentaire.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "cookie/Bearer session_token=test_session_vigneron_2026 (user test-user-vigneron) — /app/memory/test_credentials.md OK",
+  "context_for_next_testing_agent": "Playwright : ajouter le cookie session_token (domain wine-production-2.preview.emergentagent.com, secure, httpOnly, sameSite None) avant page.goto ; 1-2 401 console au premier chargement sont normaux. Pour supprimer une vendange précise, itérer sur les lignes de [data-testid=\"vendanges-list\"] et cliquer le delete-vendange-{id} de la ligne contenant le nom de la cuve (la liste est triée par date desc, .first supprime la mauvaise ligne). Tests backend : /app/backend/tests/test_iteration3.py (14) + test_iteration2.py (21) + test_vendange_api.py (24) = 59 verts. Restent à revérifier après correctifs : date par défaut du dialog Maturité en millésime != année courante, accès à la saisie sur cuve vide, cascade vinifications au DELETE cuve, rendu markdown de l'assistant, offset du toast sur mobile. NB : l'agent principal exécutait ses propres scripts/nettoyages en base pendant cette itération (cuves TEST* supprimées à chaud), prévoir des noms de données uniques.",
+  "rca_of_the_issue": "FIX6 partiel : l'effet [millesime] met bien à jour v.date et m.date via dateMillesime, mais l'ouverture du dialog Maturité fait setM(EMPTY_M) où EMPTY_M est un objet module-level figé avec today() ; idem après un enregistrement de vendange (setV avec today()). FIX4 non exposé : CuveDetail calcule `vide = !c.vinification_id` et rend la bannière à la place du bloc d'actions, donc les endpoints qui créent le cycle à la volée ne sont jamais appelés depuis l'UI. Vinifications orphelines : delete_cuve ne boucle que sur releves/analyses/operations/vendanges/embouteillages."
+}

@@ -19,13 +19,15 @@ export default function Assistant() {
   const [cuveId, setCuveId] = useState("none");
   const [cuves, setCuves] = useState([]);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const endRef = useRef(null);
 
   useEffect(() => {
     api.get("/cuves").then((r) => setCuves(r.data));
-    api.get("/assistant/history").then((r) =>
-      setMessages(r.data.map((m) => ({ role: m.role, content: m.content })))
-    );
+    api.get("/assistant/history").then((r) => {
+      if (busyRef.current) return; // ne pas écraser un échange en cours
+      setMessages(r.data.map((m) => ({ role: m.role, content: m.content })));
+    });
   }, []);
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
@@ -34,6 +36,7 @@ export default function Assistant() {
     const msg = (text ?? input).trim();
     if (!msg || busy) return;
     setInput("");
+    busyRef.current = true;
     setBusy(true);
     setMessages((m) => [...m, { role: "user", content: msg }, { role: "assistant", content: "" }]);
     try {
@@ -81,6 +84,7 @@ export default function Assistant() {
         return c;
       });
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };

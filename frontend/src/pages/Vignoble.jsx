@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Sprout, FlaskConical, Trash2, Pencil } from "lucide-react";
 import { toast } from "sonner";
-import { api, today, dateMillesime, errMsg } from "@/lib/api";
+import { api, dateMillesime, errMsg } from "@/lib/api";
 import { useMillesime } from "@/context/MillesimeContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,7 +25,7 @@ const F = ({ label, ...p }) => (
   </div>
 );
 
-const EMPTY_M = { parcelle_id: "", date: today(), sucre_gl: "", acidite_totale: "", ph: "", acide_malique: "", azote_assimilable: "", laboratoire: "", notes: "" };
+const EMPTY_M = (m) => ({ parcelle_id: "", date: dateMillesime(m), sucre_gl: "", acidite_totale: "", ph: "", acide_malique: "", azote_assimilable: "", laboratoire: "", notes: "" });
 
 export default function Vignoble() {
   const { millesime } = useMillesime();
@@ -38,8 +38,8 @@ export default function Vignoble() {
   const [editP, setEditP] = useState(null);
   const [editM, setEditM] = useState(null);
   const [p, setP] = useState({ nom: "", cepage: "", surface_ha: "" });
-  const [m, setM] = useState(EMPTY_M);
-  const [v, setV] = useState({ parcelle_id: "", cuve_id: "", date: today(), poids_kg: "", volume_hl: "", densite_initiale: "", notes: "" });
+  const [m, setM] = useState(() => EMPTY_M(millesime));
+  const [v, setV] = useState({ parcelle_id: "", cuve_id: "", date: dateMillesime(millesime), poids_kg: "", volume_hl: "", densite_initiale: "", notes: "" });
 
   const load = useCallback(async () => {
     const [a, b, c, d, e] = await Promise.all([
@@ -99,7 +99,7 @@ export default function Vignoble() {
         densite_initiale: num(v.densite_initiale), notes: v.notes || null,
       });
       setDlg(null);
-      setV({ parcelle_id: "", cuve_id: "", date: today(), poids_kg: "", volume_hl: "", densite_initiale: "", notes: "" });
+      setV({ parcelle_id: "", cuve_id: "", date: dateMillesime(millesime), poids_kg: "", volume_hl: "", densite_initiale: "", notes: "" });
       toast.success("Vendange mise en cuve");
       load();
     } catch (e) { toast.error(errMsg(e)); }

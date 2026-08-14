@@ -48,7 +48,7 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <AppRouter />
-        <Toaster position="bottom-center" />
+        <Toaster position="bottom-center" offset="88px" />
       </AuthProvider>
     </BrowserRouter>
   );

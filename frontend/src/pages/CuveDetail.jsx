@@ -96,7 +96,7 @@ export default function CuveDetail() {
   if (!d) return <div className="h-64 rounded-lg bg-muted animate-pulse" />;
   const c = d.cuve;
   const st = STATUTS[c.statut] || STATUTS.vide;
-  const vide = !c.vinification_id;
+  const vide = !c.vinification_id && !(c.volume_hl > 0);
   const chart = d.releves.map((r) => ({ date: r.date.slice(5), densite: r.densite, temperature: r.temperature }));
 
   const autres = cuves.filter((x) => x.id !== id && (x.capacite_hl - (x.volume_hl || 0)) > 0);
@@ -221,6 +221,22 @@ export default function CuveDetail() {
             className="mt-4 inline-flex items-center gap-2 text-sm text-[hsl(344,64%,62%)] hover:underline">
             Aller au vignoble <ArrowRightLeft className="h-3.5 w-3.5" />
           </Link>
+          <div className="mt-6 border-t border-border pt-5">
+            <p className="text-sm text-muted-foreground">
+              Vous pouvez aussi démarrer directement le suivi (un cycle sera ouvert automatiquement) :
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button data-testid="quick-releve-button" onClick={() => setDlg("rel")} className={`h-12 rounded-full px-5 ${btn}`}>
+                <Plus className="h-4 w-4 mr-2" />Relevé
+              </Button>
+              <Button data-testid="quick-operation-button" variant="outline" onClick={() => setDlg("ope")} className="h-12 rounded-full px-5 hover:bg-muted transition-colors">
+                <Wrench className="h-4 w-4 mr-2" />Opération
+              </Button>
+              <Button data-testid="quick-analyse-button" variant="outline" onClick={() => openAnalyse(null)} className="h-12 rounded-full px-5 hover:bg-muted transition-colors">
+                <FlaskConical className="h-4 w-4 mr-2" />Analyse
+              </Button>
+            </div>
+          </div>
         </div>
       ) : (
         <>
@@ -254,8 +270,10 @@ export default function CuveDetail() {
               ))}
             </div>
           )}
+        </>
+      )}
 
-          <div className="mt-6 flex flex-wrap gap-2">
+      <div className="mt-6 flex flex-wrap gap-2">
             <Dialog open={dlg === "rel"} onOpenChange={(o) => setDlg(o ? "rel" : null)}>
               <DialogTrigger asChild>
                 <Button data-testid="add-releve-button" className={`h-12 rounded-full px-5 ${btn}`}><Plus className="h-4 w-4 mr-2" />Relevé</Button>
@@ -362,7 +380,7 @@ export default function CuveDetail() {
               </DialogContent>
             </Dialog>
 
-            <Dialog open={dlg === "emb"} onOpenChange={(o) => setDlg(o ? "emb" : null)}>
+            {!vide && <Dialog open={dlg === "emb"} onOpenChange={(o) => setDlg(o ? "emb" : null)}>
               <DialogTrigger asChild>
                 <Button data-testid="add-embouteillage-button" variant="outline" className="h-12 rounded-full px-5 hover:bg-muted transition-colors"><Wine className="h-4 w-4 mr-2" />Mise en bouteille</Button>
               </DialogTrigger>
@@ -379,10 +397,8 @@ export default function CuveDetail() {
                 </div>
                 <DialogFooter><Button data-testid="emb-submit-button" onClick={saveEmb} className={btn}>Déclarer</Button></DialogFooter>
               </DialogContent>
-            </Dialog>
-          </div>
-        </>
-      )}
+            </Dialog>}
+      </div>
 
       <Tabs defaultValue={vide ? "historique" : "courbe"} className="mt-8">
         <TabsList data-testid="cuve-tabs" className="w-full sm:w-auto overflow-x-auto justify-start">

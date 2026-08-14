@@ -184,7 +184,7 @@ class TestIsolationLots:
         assert len(dj["releves"]) == 2 and len(dj["analyses"]) == 1 and len(dj["embouteillages"]) == 1
 
 
-# ------------------ Saisie interdite sur une cuve vide ------------------
+# ------------------ Saisie autorisée sur une cuve sans vendange ------------------
 class TestSaisieSansVendange:
     def test_releve_analyse_operation_sur_cuve_vide(self, client, created):
         c = mk_cuve(client, created, 15.0)
@@ -194,11 +194,11 @@ class TestSaisieSansVendange:
             ("operations", {"date": "2026-09-20", "type": "pigeage"}),
         ]:
             r = client.post(f"{API}/{path}", json={"cuve_id": c["id"], **body})
-            assert r.status_code == 400, r.text
-            assert "est vide" in r.json()["detail"]
+            assert r.status_code == 200, r.text
+            assert r.json()["vinification_id"]
         d = get_cuve(client, c["id"])
-        assert d["vinification"] is None
-        assert d["releves"] == [] and d["analyses"] == [] and d["operations"] == []
+        assert d["vinification"] is not None
+        assert len(d["releves"]) == 1 and len(d["analyses"]) == 1 and len(d["operations"]) == 1
 
     def test_embouteillage_sur_cuve_sans_vendange(self, client, created):
         c = mk_cuve(client, created, 10.0)
