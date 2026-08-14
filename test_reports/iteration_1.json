@@ -1,0 +1,34 @@
+{
+  "summary": "Full backend + frontend testing of the Vendange (wine harvest) app. Wrote 24 pytest tests covering auth, isolation, parcelles/maturité (auto TAV), cuves lifecycle (create/list/detail/update/delete cascade), vendange (updates cuve statut/volume/cépage/millésime/densité initiale from parcelle), relevés + TAV estimé formula ((di-dernière)/7.6), all 4 alert rules (blocage densité>1005 stable, chute rapide >15pts, température >30, fin FA densité<=995), analyses, operations soutirage decrement volume + pertes_lies_hl aggregation, embouteillage (volume_hl = nb*format/100, statut->embouteille, volume->0), dashboard, assistant SSE streaming and history. All 24 backend tests PASS. UI tested via Playwright: cuves page + dialog creation, cuve detail with tabs Courbe/Relevés/Opérations/Analyses, releve creation, vignoble parcelle creation, assistant streaming (real French Claude response received), navigation between the 3 tabs, mobile 390px with bottom nav visible and no horizontal overflow.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "All dialogs", "issues": ["Console warnings: 'Missing Description or aria-describedby={undefined} for DialogContent' on every shadcn Dialog. Non-blocking a11y warning — add DialogDescription or aria-describedby to Cuve/Relevé/Opération/Analyse/Embouteillage/Parcelle/Maturité/Vendange dialogs."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_vendange_api.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "(minor a11y) Add DialogDescription or aria-describedby to all shadcn DialogContent components to silence React warning."
+  ],
+  "critical_code_review_comments": [
+    "server.py list_cuves iterates cuves and issues N+1 queries on db.releves per cuve — fine for MVP but consider aggregation for scale.",
+    "get_current_user allows any Bearer token stored in user_sessions; tokens are opaque strings — acceptable given Emergent OAuth flow.",
+    "create_vendange sets cuve status to 'fa' unconditionally even if the cuve was previously 'elevage' or 'embouteille'. Consider guarding.",
+    "delete_cuve cascade does not filter by user_id when cleaning child collections (uses only cuve_id). Cuve IDs are UUIDs so collision is unlikely, but for defense-in-depth include {'user_id': user.user_id} filter.",
+    "analyse_fermentation stuck-fermentation rule requires delta<1 AND last>1005: when only one relevé exists, no alert fires (expected). Documented behaviour.",
+    "In list_cuves the aggregate call to analyse_fermentation runs synchronously per cuve — acceptable for MVP volumes.",
+    "Frontend Dialog components missing DialogDescription (a11y warning)."
+  ],
+  "updated_files": ["/app/backend/tests/test_vendange_api.py"],
+  "success_rate": {"backend": "100% (24/24)", "frontend": "100% of tested flows"},
+  "test_credentials": "session_token=test_session_vigneron_2026 (user_id test-user-vigneron, vigneron.test@example.com) valid until 2026-08-21. Header 'Authorization: Bearer ...' or cookie 'session_token' both work.",
+  "seed_data_creation": "Restored 5 relevés on demo 'Cuve 1' (cuv_1ecff19235) with densities 1090→1012 and set densite_initiale=1090. A second test user (test-user-secondary-*) is created and cleaned up per test session for isolation testing.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend test suite at /app/backend/tests/test_vendange_api.py runs in ~7s and covers all API surface + assistant SSE. Uses pytest-xdist (2 workers). Test data is TEST_-prefixed. For UI, use cookie 'session_token'='test_session_vigneron_2026' with domain wine-production-2.preview.emergentagent.com, then go directly to /cuves, /vignoble, /assistant. Note: after actions a toast overlay may briefly intercept clicks — use force=True or wait ~1s before next nav click."
+}

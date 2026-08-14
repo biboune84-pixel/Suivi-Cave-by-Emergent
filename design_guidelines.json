@@ -1,0 +1,146 @@
+{
+  "theme_and_context": {
+    "app_type": "mobile_web_app",
+    "primary_device_focus": "tablet_and_mobile",
+    "language": "fr",
+    "emotional_archetype": "Organic & Earthy mixed with Swiss Precision",
+    "vibe": "Heritage meets Science. The romance of the harvest combined with the precise biochemistry of the laboratory. Designed for winemakers working in dim cellars and laboratories.",
+    "theme_preference": "dark_mode_default_with_light_toggle"
+  },
+  "typography": {
+    "strategy": "The Soft Utility (Tech meets organic)",
+    "heading_font": "Outfit",
+    "body_font": "Inter",
+    "monospace_font": "JetBrains Mono",
+    "rules": {
+      "headings": "DO NOT use Inter for headings. Use Outfit with tight tracking (`tracking-tight`).",
+      "body": "Inter is allowed for body text only. Use loose line-height (`leading-relaxed`).",
+      "data_labels": "Must be Uppercase + Tiny + Wide Spacing (`tracking-[0.2em]`).",
+      "numbers": "Use JetBrains Mono or tabular-nums for all lab results, densities, and temperatures to ensure alignment."
+    },
+    "scale": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight",
+      "h2": "text-2xl sm:text-3xl font-medium tracking-tight",
+      "h3": "text-xl font-medium",
+      "h4": "text-lg font-medium",
+      "body": "text-base sm:text-sm",
+      "labels": "text-xs uppercase tracking-widest font-semibold"
+    }
+  },
+  "colors": {
+    "palette_description": "Obsidian base for dark cellars, Bordeaux accents for wine identity, Sage for natural elements.",
+    "dark_mode": {
+      "background": "#0A0A0B",
+      "surface": "#141416",
+      "surface_elevated": "#1C1C1F",
+      "primary": "#8B1E3F",
+      "primary_hover": "#A8264F",
+      "secondary": "#2A3A32",
+      "accent": "#E6AF2E",
+      "text_primary": "#F4F4F5",
+      "text_secondary": "#A1A1AA",
+      "border": "#27272A"
+    },
+    "light_mode": {
+      "background": "#FDFCFB",
+      "surface": "#FFFFFF",
+      "surface_elevated": "#F4F4F5",
+      "primary": "#7A1A37",
+      "primary_hover": "#8B1E3F",
+      "secondary": "#E8ECEA",
+      "accent": "#D49A1C",
+      "text_primary": "#18181B",
+      "text_secondary": "#52525B",
+      "border": "#E4E4E7"
+    },
+    "semantic": {
+      "fermentation_active": "#3B82F6",
+      "fermentation_done": "#10B981",
+      "warning_temperature": "#EF4444"
+    },
+    "rules": [
+      "No generic full-screen gradients. Use solid colors with subtle grain/noise textures.",
+      "Never use pure black #000000. Use tinted obsidian #0A0A0B.",
+      "Do NOT use teal green (#1B93A4) for this dashboard. Banned color."
+    ]
+  },
+  "visual_enhancers": {
+    "surfaces": "Neumorphism (Tactile) for dashboard widgets. Mix soft ambient shadows with a sharp 1px inner border (`border-white/5` in dark mode) to ground it.",
+    "glassmorphism": "Use ONLY for sticky headers. High opacity (`bg-black/60` dark, `bg-white/70` light) + heavy blur (`backdrop-blur-xl`) + 1px delicate bottom stroke.",
+    "borders": "Grid borders pattern for data-heavy sections (laboratory results, daily readings). Expose the skeleton with `border-collapse` style layout.",
+    "radius": "Subtle roundness, max 8px (`rounded-md` or `rounded-lg`). Do not use heavily rounded pills for data cards."
+  },
+  "components_guidelines": {
+    "buttons": "Pill-shaped for main CTAs, sharp corners for data actions. Primary buttons must use the Bordeaux color. ALWAYS set `hover:bg` and `hover:text` explicitly.",
+    "cards": "Go cardless or flat rectangular dense styles. Avoid heavy drop shadows. Use 1px subtle borders (`border-border`) with a slight lift on hover.",
+    "forms_and_inputs": "Shadcn UI heavily customized. Forms must use Shadcn `Form`, `Input`, `Select`. Never use native inputs.",
+    "date_picker": "MUST use Shadcn Calendar for picking harvest and lab dates.",
+    "dropdowns": "MUST use Shadcn Dropdown Menu. CRITICAL: Never use a fully transparent background for dropdowns.",
+    "charts": "Use Recharts (or Shadcn Charts). Curve lines for density/temperature tracking. Tooltips must have dark solid backgrounds.",
+    "navigation": "Sticky top nav or bottom tab bar (for mobile). Must have solid or heavy glass background."
+  },
+  "grids_and_layouts": {
+    "strategy": "High Density Grid (For Dashboards / Analytics). Goal: Scanability for winemakers looking at multiple tanks.",
+    "mobile": "Mobile-first: `grid-cols-1`. Padding must be generous (`p-4` or `p-6` inside cards).",
+    "tablet_desktop": "Base grid: `grid-cols-2 lg:grid-cols-4`. Tight gaps (`gap-4` or `gap-6`).",
+    "tank_dashboard": "The Cuves (Tanks) view should utilize every pixel. Use `h-full` to ensure heights match. No jagged bottoms."
+  },
+  "motion_and_interactions": {
+    "hover_states": "Slight lift (`-translate-y-0.5`), subtle shadow, and color darkening. Explicit transition properties (e.g., `transition-colors duration-200 ease-in-out`).",
+    "loading": "Pulse animations on skeleton loaders for lab results. Do not use generic spinners.",
+    "rules": [
+      "NEVER use `transition: all`. Target specific properties.",
+      "Respect `prefers-reduced-motion`."
+    ]
+  },
+  "accessibility": {
+    "contrast": "Text over images MUST have a background overlay (`bg-black/50` max) or text shadow. Normal text > 4.5:1 ratio.",
+    "tap_targets": "Minimum 44x44px for touch targets on mobile/tablet (winemakers may have gloves or wet hands).",
+    "data_testid": "CRITICAL: All interactive and key informational elements MUST include a `data-testid` attribute (e.g., `data-testid=\"cuve-add-button\"`)."
+  },
+  "media_and_images": {
+    "login_hero": {
+      "url": "https://images.unsplash.com/photo-1543418219-44e30b057fea",
+      "description": "Golden hour vineyard. Use as the background for the login/auth page with a heavy glassmorphism auth card.",
+      "overlay": "bg-black/40"
+    },
+    "lab_empty_state": {
+      "url": "https://images.unsplash.com/photo-1662738221889-2344690f7dc1",
+      "description": "Wine glass in laboratory setting. Use for 'No Lab Results' empty states."
+    },
+    "cellar_background": {
+      "url": "https://images.unsplash.com/photo-1528823872057-9c018a7a7553",
+      "description": "Stainless steel wine tanks in a cellar. Use as an accent header image for the 'Mise en cuves' section."
+    },
+    "rules": "ONLY use these exact URLs. Do not use placeholder text or dummy image services."
+  },
+  "third_party_libraries": {
+    "icons": "lucide-react (default choice for dashboard clarity)",
+    "charts": "recharts (for daily density/temperature curve charts)",
+    "toasts": "sonner",
+    "animations": "framer-motion"
+  },
+  "universal_guidelines_for_main_agent": [
+    "You tend to converge toward generic, 'on distribution' outputs. In frontend design, this creates what users call the 'AI slop' aesthetic. Avoid this: make creative, distinctive frontends that surprise and delight.",
+    "Dark colors look good when used independently without gradients. DO NOT use dark colors as gradients.",
+    "Don't make generic centered layouts, simplistic gradients, and uniform styling.",
+    "Create depth through layered design elements with z-index hierarchy.",
+    "Use glass-morphism effects with backdrop filters (12-24px blur).",
+    "You MUST NOT apply universal transition. Eg: `transition: all`. This results in breaking transforms. Always add transitions for specific interactive elements.",
+    "You MUST NOT center align the app container, ie do not add `.App { text-align: center; }` in the css file.",
+    "Always use modern button styles like pill-shaped, or sharp button with interaction animations & color relevant to the app style.",
+    "NEVER: use AI assistant Emoji characters like 🤖🧠💭💡🔮🎯 etc for icons.",
+    "Every interaction needs micro-animations - hover states, transitions, parallax effects, and entrance animations. Static = dead.",
+    "Use 2-3x more spacing than feels comfortable. Cramped designs look cheap.",
+    "Prioritize using pre-existing components from src/components/ui when applicable.",
+    "Use `sonner` for toasts. Sonner component are located in `/app/src/components/ui/sonner.tsx`."
+  ],
+  "instructions_to_main_agent": {
+    "language": "UI MUST BE ENTIRELY IN FRENCH.",
+    "file_extensions": "Use .js and .jsx for files (do not use .tsx as per project setup).",
+    "testing": "Add `data-testid` to EVERY interactive element.",
+    "transparency": "DO NOT use complete `transparent` background in headers, overlays, or dropdowns. It breaks legibility.",
+    "fonts": "Include the Google Fonts import for 'Outfit' and 'Inter' in the CSS.",
+    "responsiveness": "The dashboard is tablet-first. Ensure tables and charts are horizontally scrollable or adapt cleanly on small mobile screens."
+  }
+}

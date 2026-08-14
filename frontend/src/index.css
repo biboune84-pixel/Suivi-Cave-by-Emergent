@@ -1,0 +1,105 @@
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+    :root {
+        --background: 240 6% 4%;
+        --foreground: 240 5% 96%;
+        --card: 240 5% 8%;
+        --card-foreground: 240 5% 96%;
+        --popover: 240 5% 9%;
+        --popover-foreground: 240 5% 96%;
+        --primary: 344 64% 33%;
+        --primary-foreground: 0 0% 100%;
+        --secondary: 150 16% 20%;
+        --secondary-foreground: 240 5% 96%;
+        --muted: 240 5% 12%;
+        --muted-foreground: 240 5% 65%;
+        --accent: 44 76% 54%;
+        --accent-foreground: 240 6% 6%;
+        --destructive: 0 84% 60%;
+        --destructive-foreground: 0 0% 100%;
+        --border: 240 4% 16%;
+        --input: 240 4% 16%;
+        --ring: 344 64% 45%;
+        --radius: 0.5rem;
+        --chart-1: 344 64% 45%;
+        --chart-2: 217 91% 60%;
+        --chart-3: 44 76% 54%;
+        --chart-4: 160 84% 39%;
+        --chart-5: 150 16% 35%;
+    }
+}
+
+@layer base {
+    * {
+        @apply border-border;
+    }
+    body {
+        @apply bg-background text-foreground;
+        margin: 0;
+        font-family: 'Inter', sans-serif;
+        -webkit-font-smoothing: antialiased;
+        background-image: radial-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 0);
+        background-size: 3px 3px;
+    }
+    h1, h2, h3, h4, .font-display {
+        font-family: 'Outfit', sans-serif;
+    }
+    .num {
+        font-family: 'JetBrains Mono', monospace;
+        font-variant-numeric: tabular-nums;
+    }
+    .label-xs {
+        @apply text-[10px] uppercase font-semibold text-muted-foreground;
+        letter-spacing: 0.2em;
+    }
+}
+
+.glass {
+    background: rgba(10, 10, 11, 0.72);
+    backdrop-filter: blur(20px);
+}
+
+.lift {
+    transition: transform 200ms ease-out, border-color 200ms ease-out,
+        background-color 200ms ease-out;
+}
+.lift:hover {
+    transform: translateY(-2px);
+    border-color: hsl(344 64% 40%);
+}
+
+@keyframes rise {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+.rise {
+    animation: rise 0.45s ease-out both;
+}
+
+::selection {
+    background: hsl(344 64% 33%);
+    color: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+@layer base {
+    [data-debug-wrapper="true"] {
+        display: contents !important;
+    }
+}

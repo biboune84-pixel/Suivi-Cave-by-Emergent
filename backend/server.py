@@ -1,0 +1,934 @@
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depends
+from fastapi.responses import StreamingResponse
+from dotenv import load_dotenv
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+import os
+import uuid
+import json
+import logging
+import httpx
+from pathlib import Path
+from pydantic import BaseModel, Field
+from typing import List, Optional, Literal
+from datetime import datetime, timezone, timedelta
+
+ROOT_DIR = Path(__file__).parent
+load_dotenv(ROOT_DIR / '.env')
+
+client = AsyncIOMotorClient(os.environ['MONGO_URL'])
+db = client[os.environ['DB_NAME']]
+
+app = FastAPI()
+api_router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
+
+NOW = lambda: datetime.now(timezone.utc)
+def iso(dt): return dt.isoformat()
+
+
+# ---------- Models ----------
+class User(BaseModel):
+    user_id: str
+    email: str
+    name: str
+    picture: Optional[str] = None
+
+
+class Parcelle(BaseModel):
+    id: str = Field(default_factory=lambda: f"par_{uuid.uuid4().hex[:10]}")
+    user_id: Optional[str] = None
+    nom: str
+    cepage: str
+    surface_ha: Optional[float] = None
+    millesime: int
+    created_at: str = Field(default_factory=lambda: iso(NOW()))
+
+
+class ParcelleCreate(BaseModel):
+    nom: str
+    cepage: str
+    surface_ha: Optional[float] = None
+    millesime: int = 2026
+
+
+class Maturite(BaseModel):
+    id: str = Field(default_factory=lambda: f"mat_{uuid.uuid4().hex[:10]}")
+    user_id: Optional[str] = None
+    parcelle_id: str
+    date: str
+    sucre_gl: Optional[float] = None
+    tav_potentiel: Optional[float] = None
+    acidite_totale: Optional[float] = None
+    ph: Optional[float] = None
+    acide_malique: Optional[float] = None
+    azote_assimilable: Optional[float] = None
+    laboratoire: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: str = Field(default_factory=lambda: iso(NOW()))
+
+
+class MaturiteCreate(BaseModel):
+    parcelle_id: str
+    date: str
+    sucre_gl: Optional[float] = None
+    tav_potentiel: Optional[float] = None
+    acidite_totale: Optional[float] = None
+    ph: Optional[float] = None
+    acide_malique: Optional[float] = None
+    azote_assimilable: Optional[float] = None
+    laboratoire: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class Cuve(BaseModel):
+    id: str = Field(default_factory=lambda: f"cuv_{uuid.uuid4().hex[:10]}")
+    user_id: Optional[str] = None
+    nom: str
+    capacite_hl: float
+    materiau: Literal["inox", "beton", "bois", "resine"] = "inox"
+    statut: Literal["vide", "remplissage", "fa", "fa_terminee", "fml", "fml_terminee", "elevage", "embouteille"] = "vide"
+    volume_hl: float = 0
+    cepage: Optional[str] = None
+    millesime: Optional[int] = None
+    date_remplissage: Optional[str] = None
+    densite_initiale: Optional[float] = None
+    vinification_id: Optional[str] = None
+    created_at: str = Field(default_factory=lambda: iso(NOW()))
+
+
+class Vinification(BaseModel):
+    """Un cycle de vinification (lot) : de la mise en cuve à la mise en bouteille."""
+    id: str = Field(default_factory=lambda: f"vin_{uuid.uuid4().hex[:10]}")
+    user_id: Optional[str] = None
+    nom: str
+    millesime: int
+    cuve_id: str
+    cepage: Optional[str] = None
+    volume_hl: float = 0
+    densite_initiale: Optional[float] = None
+    statut: str = "fa"
+    date_debut: str
+    date_fin: Optional[str] = None
+    cloturee: bool = False
+    parcours: List[dict] = Field(default_factory=list)
+    created_at: str = Field(default_factory=lambda: iso(NOW()))
+
+
+class CuveCreate(BaseModel):
+    nom: str
+    capacite_hl: float
+    materiau: Literal["inox", "beton", "bois", "resine"] = "inox"
+
+
+class CuveUpdate(BaseModel):
+    nom: Optional[str] = None
+    capacite_hl: Optional[float] = None
+    materiau: Optional[str] = None
+    statut: Optional[str] = None
+    volume_hl: Optional[float] = None
+    cepage: Optional[str] = None
+    millesime: Optional[int] = None
+    densite_initiale: Optional[float] = None
+    date_remplissage: Optional[str] = None
+
+
+class Vendange(BaseModel):
+    id: str = Field(default_factory=lambda: f"ven_{uuid.uuid4().hex[:10]}")
+    user_id: Optional[str] = None
+    parcelle_id: str
+    cuve_id: str
+    vinification_id: Optional[str] = None
+    millesime: int = 2026
+    date: str
+    poids_kg: Optional[float] = None
+    volume_hl: float
+    densite_initiale: Optional[float] = None
+    sucre_gl: Optional[float] = None
+    notes: Optional[str] = None
+    created_at: str = Field(default_factory=lambda: iso(NOW()))
+
+
+class VendangeCreate(BaseModel):
+    parcelle_id: str
+    cuve_id: str
+    date: str
+    millesime: Optional[int] = None
+    poids_kg: Optional[float] = None
+    volume_hl: float
+    densite_initiale: Optional[float] = None
+    sucre_gl: Optional[float] = None
+    notes: Optional[str] = None
+
+
+class Releve(BaseModel):
+    id: str = Field(default_factory=lambda: f"rel_{uuid.uuid4().hex[:10]}")
+    user_id: Optional[str] = None
+    cuve_id: str
+    vinification_id: Optional[str] = None
+    date: str
+    densite: float
+    temperature: float
+    notes: Optional[str] = None
+    created_at: str = Field(default_factory=lambda: iso(NOW()))
+
+
+class ReleveCreate(BaseModel):
+    cuve_id: str
+    date: str
+    densite: float
+    temperature: float
+    notes: Optional[str] = None
+
+
+class Analyse(BaseModel):
+    id: str = Field(default_factory=lambda: f"ana_{uuid.uuid4().hex[:10]}")
+    user_id: Optional[str] = None
+    cuve_id: str
+    vinification_id: Optional[str] = None
+    date: str
+    tav: Optional[float] = None
+    sucres_residuels: Optional[float] = None
+    acidite_totale: Optional[float] = None
+    acidite_volatile: Optional[float] = None
+    ph: Optional[float] = None
+    acide_malique: Optional[float] = None
+    so2_libre: Optional[float] = None
+    so2_total: Optional[float] = None
+    laboratoire: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: str = Field(default_factory=lambda: iso(NOW()))
+
+
+class AnalyseCreate(BaseModel):
+    cuve_id: str
+    date: str
+    tav: Optional[float] = None
+    sucres_residuels: Optional[float] = None
+    acidite_totale: Optional[float] = None
+    acidite_volatile: Optional[float] = None
+    ph: Optional[float] = None
+    acide_malique: Optional[float] = None
+    so2_libre: Optional[float] = None
+    so2_total: Optional[float] = None
+    laboratoire: Optional[str] = None
+    notes: Optional[str] = None
+
+
+OP_TYPES = ["remontage", "delestage", "pigeage", "ajout_levures", "ajout_nutriment", "ajout_so2",
+            "ajout_bacteries", "chaptalisation", "refroidissement", "rechauffage", "decuvage",
+            "pressurage", "soutirage", "collage", "filtration", "assemblage", "autre"]
+
+OP_LABELS_FR = {"soutirage": "soutirage", "decuvage": "décuvage", "pressurage": "pressurage",
+                "assemblage": "assemblage", "filtration": "filtration"}
+
+
+class Operation(BaseModel):
+    id: str = Field(default_factory=lambda: f"ope_{uuid.uuid4().hex[:10]}")
+    user_id: Optional[str] = None
+    cuve_id: str
+    vinification_id: Optional[str] = None
+    date: str
+    type: str
+    duree_min: Optional[float] = None
+    produit: Optional[str] = None
+    dose: Optional[str] = None
+    volume_hl: Optional[float] = None
+    perte_lies_hl: Optional[float] = None
+    cuve_destination_id: Optional[str] = None
+    volume_transfere_hl: Optional[float] = None
+    operateur: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: str = Field(default_factory=lambda: iso(NOW()))
+
+
+class OperationCreate(BaseModel):
+    cuve_id: str
+    date: str
+    type: str
+    duree_min: Optional[float] = None
+    produit: Optional[str] = None
+    dose: Optional[str] = None
+    volume_hl: Optional[float] = None
+    perte_lies_hl: Optional[float] = None
+    cuve_destination_id: Optional[str] = None
+    operateur: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class Embouteillage(BaseModel):
+    id: str = Field(default_factory=lambda: f"emb_{uuid.uuid4().hex[:10]}")
+    user_id: Optional[str] = None
+    cuve_id: str
+    vinification_id: Optional[str] = None
+    date: str
+    nb_bouteilles: int
+    format_l: float = 0.75
+    volume_hl: Optional[float] = None
+    lot: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: str = Field(default_factory=lambda: iso(NOW()))
+
+
+class EmbouteillageCreate(BaseModel):
+    cuve_id: str
+    date: str
+    nb_bouteilles: int
+    format_l: float = 0.75
+    lot: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ChatIn(BaseModel):
+    message: str
+    cuve_id: Optional[str] = None
+    session_id: Optional[str] = None
+
+
+# ---------- Auth ----------
+async def get_current_user(request: Request) -> User:
+    token = request.cookies.get("session_token")
+    if not token:
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            token = auth[7:]
+    if not token:
+        raise HTTPException(status_code=401, detail="Non authentifié")
+    sess = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+    if not sess:
+        raise HTTPException(status_code=401, detail="Session invalide")
+    expires_at = sess["expires_at"]
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < NOW():
+        raise HTTPException(status_code=401, detail="Session expirée")
+    user = await db.users.find_one({"user_id": sess["user_id"]}, {"_id": 0})
+    if not user:
+        raise HTTPException(status_code=401, detail="Utilisateur introuvable")
+    return User(**{k: user.get(k) for k in ["user_id", "email", "name", "picture"]})
+
+
+@api_router.post("/auth/session")
+async def auth_session(request: Request, response: Response):
+    session_id = request.headers.get("X-Session-ID") or (await request.json()).get("session_id")
+    if not session_id:
+        raise HTTPException(status_code=400, detail="session_id manquant")
+    async with httpx.AsyncClient(timeout=20) as hc:
+        r = await hc.get("https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+                         headers={"X-Session-ID": session_id})
+    if r.status_code != 200:
+        raise HTTPException(status_code=401, detail="Session OAuth invalide")
+    d = r.json()
+    existing = await db.users.find_one({"email": d["email"]}, {"_id": 0})
+    if existing:
+        user_id = existing["user_id"]
+        await db.users.update_one({"user_id": user_id},
+                                 {"$set": {"name": d.get("name"), "picture": d.get("picture")}})
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one({"user_id": user_id, "email": d["email"], "name": d.get("name", ""),
+                                   "picture": d.get("picture"), "created_at": iso(NOW())})
+    st = d["session_token"]
+    await db.user_sessions.insert_one({"user_id": user_id, "session_token": st,
+                                       "expires_at": NOW() + timedelta(days=7), "created_at": NOW()})
+    response.set_cookie("session_token", st, httponly=True, secure=True, samesite="none",
+                        path="/", max_age=7 * 24 * 3600)
+    return {"user": {"user_id": user_id, "email": d["email"], "name": d.get("name"), "picture": d.get("picture")}}
+
+
+@api_router.get("/auth/me", response_model=User)
+async def auth_me(user: User = Depends(get_current_user)):
+    return user
+
+
+@api_router.post("/auth/logout")
+async def logout(request: Request, response: Response):
+    token = request.cookies.get("session_token")
+    if token:
+        await db.user_sessions.delete_many({"session_token": token})
+    response.delete_cookie("session_token", path="/", samesite="none", secure=True)
+    return {"ok": True}
+
+
+# ---------- Helpers ----------
+async def cuve_or_404(cuve_id, uid):
+    c = await db.cuves.find_one({"id": cuve_id, "user_id": uid}, {"_id": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="Cuve introuvable")
+    return c
+
+
+def update_statut_vinif(cid, statut):
+    return db.vinifications.update_one({"cuve_id": cid, "cloturee": False}, {"$set": {"statut": statut}})
+
+
+def analyse_fermentation(releves, cuve):
+    """Règles simples: vitesse, stagnation, température."""
+    alerts = []
+    rs = sorted(releves, key=lambda r: r["date"])
+    if len(rs) >= 2:
+        last, prev = rs[-1], rs[-2]
+        delta = prev["densite"] - last["densite"]
+        if cuve.get("statut") in ("fa", "remplissage"):
+            if last["densite"] > 1005 and delta < 1:
+                alerts.append({"niveau": "danger", "titre": "Fermentation possiblement bloquée",
+                               "message": f"Densité stable ({last['densite']:.0f}) depuis le dernier relevé. Envisager un remontage aéré et un apport de nutriment azoté."})
+            if delta > 15:
+                alerts.append({"niveau": "warning", "titre": "Fermentation très rapide",
+                               "message": f"Chute de {delta:.0f} points de densité. Surveiller la température et envisager un refroidissement."})
+        if last["temperature"] > 30:
+            alerts.append({"niveau": "danger", "titre": "Température élevée",
+                           "message": f"{last['temperature']:.1f} °C — risque d'arrêt de fermentation. Refroidir la cuve."})
+        elif last["temperature"] < 14 and cuve.get("statut") == "fa":
+            alerts.append({"niveau": "warning", "titre": "Température basse",
+                           "message": f"{last['temperature']:.1f} °C — fermentation ralentie."})
+    if rs and rs[-1]["densite"] <= 995 and cuve.get("statut") == "fa":
+        alerts.append({"niveau": "info", "titre": "Fin de fermentation alcoolique probable",
+                       "message": "Densité sous 995. Confirmer par une analyse de sucres résiduels (< 2 g/L)."})
+    return alerts
+
+
+def tav_estime(cuve, releves):
+    di = cuve.get("densite_initiale")
+    rs = sorted(releves, key=lambda r: r["date"])
+    if not di or not rs:
+        return None
+    return round((di - rs[-1]["densite"]) / 7.6, 1)
+
+
+async def vinif_courante(cuve):
+    """Cycle de vinification en cours dans la cuve. La cuve doit être remplie."""
+    vid = cuve.get("vinification_id")
+    if vid:
+        v = await db.vinifications.find_one({"id": vid}, {"_id": 0})
+        if v:
+            return v
+    raise HTTPException(status_code=400,
+                        detail=f"{cuve['nom']} est vide : enregistrez une vendange ou un soutirage entrant")
+
+
+def vider_cuve():
+    return {"statut": "vide", "volume_hl": 0, "cepage": None, "millesime": None,
+            "densite_initiale": None, "date_remplissage": None, "vinification_id": None}
+
+
+# ---------- Parcelles / Maturité ----------
+@api_router.post("/parcelles", response_model=Parcelle)
+async def create_parcelle(body: ParcelleCreate, user: User = Depends(get_current_user)):
+    p = Parcelle(**body.model_dump(), user_id=user.user_id)
+    await db.parcelles.insert_one(p.model_dump())
+    return p
+
+
+@api_router.get("/parcelles", response_model=List[Parcelle])
+async def list_parcelles(millesime: Optional[int] = None, user: User = Depends(get_current_user)):
+    q = {"user_id": user.user_id}
+    if millesime:
+        q["millesime"] = millesime
+    return await db.parcelles.find(q, {"_id": 0}).sort("nom", 1).to_list(500)
+
+
+@api_router.get("/millesimes")
+async def list_millesimes(user: User = Depends(get_current_user)):
+    vals = set(await db.millesimes.distinct("annee", {"user_id": user.user_id}))
+    for col, field in [(db.parcelles, "millesime"), (db.vendanges, "millesime"), (db.cuves, "millesime")]:
+        vals.update(v for v in await col.distinct(field, {"user_id": user.user_id}) if v)
+    vals.add(2026)
+    return sorted(vals, reverse=True)
+
+
+@api_router.post("/millesimes")
+async def add_millesime(body: dict, user: User = Depends(get_current_user)):
+    annee = int(body["annee"])
+    await db.millesimes.update_one({"user_id": user.user_id, "annee": annee},
+                                  {"$setOnInsert": {"created_at": iso(NOW())}}, upsert=True)
+    return await list_millesimes(user)
+
+
+@api_router.put("/parcelles/{pid}", response_model=Parcelle)
+async def update_parcelle(pid: str, body: ParcelleCreate, user: User = Depends(get_current_user)):
+    p = await db.parcelles.find_one({"id": pid, "user_id": user.user_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="Parcelle introuvable")
+    await db.parcelles.update_one({"id": pid}, {"$set": body.model_dump()})
+    return Parcelle(**{**p, **body.model_dump()})
+
+
+@api_router.delete("/parcelles/{pid}")
+async def delete_parcelle(pid: str, user: User = Depends(get_current_user)):
+    await db.parcelles.delete_one({"id": pid, "user_id": user.user_id})
+    await db.maturites.delete_many({"parcelle_id": pid, "user_id": user.user_id})
+    return {"ok": True}
+
+
+@api_router.post("/maturites", response_model=Maturite)
+async def create_maturite(body: MaturiteCreate, user: User = Depends(get_current_user)):
+    m = Maturite(**body.model_dump(), user_id=user.user_id)
+    if m.tav_potentiel is None and m.sucre_gl:
+        m.tav_potentiel = round(m.sucre_gl / 16.83, 1)
+    await db.maturites.insert_one(m.model_dump())
+    return m
+
+
+@api_router.get("/maturites", response_model=List[Maturite])
+async def list_maturites(parcelle_id: Optional[str] = None, millesime: Optional[int] = None,
+                         user: User = Depends(get_current_user)):
+    q = {"user_id": user.user_id}
+    if parcelle_id:
+        q["parcelle_id"] = parcelle_id
+    if millesime:
+        ids = await db.parcelles.distinct("id", {"user_id": user.user_id, "millesime": millesime})
+        q["parcelle_id"] = {"$in": ids} if not parcelle_id else parcelle_id
+    return await db.maturites.find(q, {"_id": 0}).sort("date", 1).to_list(1000)
+
+
+@api_router.put("/maturites/{mid}", response_model=Maturite)
+async def update_maturite(mid: str, body: MaturiteCreate, user: User = Depends(get_current_user)):
+    m0 = await db.maturites.find_one({"id": mid, "user_id": user.user_id}, {"_id": 0})
+    if not m0:
+        raise HTTPException(status_code=404, detail="Résultat introuvable")
+    upd = body.model_dump()
+    upd["tav_potentiel"] = round(upd["sucre_gl"] / 16.83, 1) if upd.get("sucre_gl") else None
+    await db.maturites.update_one({"id": mid}, {"$set": upd})
+    return Maturite(**{**m0, **upd})
+
+
+@api_router.delete("/maturites/{mid}")
+async def delete_maturite(mid: str, user: User = Depends(get_current_user)):
+    await db.maturites.delete_one({"id": mid, "user_id": user.user_id})
+    return {"ok": True}
+
+
+# ---------- Cuves ----------
+@api_router.post("/cuves", response_model=Cuve)
+async def create_cuve(body: CuveCreate, user: User = Depends(get_current_user)):
+    c = Cuve(**body.model_dump(), user_id=user.user_id)
+    await db.cuves.insert_one(c.model_dump())
+    return c
+
+
+@api_router.get("/cuves")
+async def list_cuves(millesime: Optional[int] = None, user: User = Depends(get_current_user)):
+    q = {"user_id": user.user_id}
+    if millesime:
+        q["$or"] = [{"millesime": millesime}, {"millesime": None}]
+    cuves = await db.cuves.find(q, {"_id": 0}).sort("nom", 1).to_list(500)
+    out = []
+    for c in cuves:
+        vid = c.get("vinification_id")
+        releves = await db.releves.find({"vinification_id": vid}, {"_id": 0}).sort("date", 1).to_list(1000) if vid else []
+        last = releves[-1] if releves else None
+        out.append({**c, "dernier_releve": last, "nb_releves": len(releves),
+                    "tav_estime": tav_estime(c, releves),
+                    "alertes": analyse_fermentation(releves, c) if vid else []})
+    return out
+
+
+@api_router.get("/cuves/{cid}")
+async def get_cuve(cid: str, user: User = Depends(get_current_user)):
+    c = await cuve_or_404(cid, user.user_id)
+    vid = c.get("vinification_id")
+    vinif = await db.vinifications.find_one({"id": vid}, {"_id": 0}) if vid else None
+    f = {"vinification_id": vid} if vid else {"id": "__none__"}
+    releves = await db.releves.find(f, {"_id": 0}).sort("date", 1).to_list(2000) if vid else []
+    analyses = await db.analyses.find(f, {"_id": 0}).sort("date", -1).to_list(500) if vid else []
+    operations = await db.operations.find(f, {"_id": 0}).sort("date", -1).to_list(1000) if vid else []
+    vendanges = await db.vendanges.find(f, {"_id": 0}).sort("date", 1).to_list(200) if vid else []
+    historique = await db.vinifications.find(
+        {"user_id": user.user_id, "parcours.cuve_id": cid}, {"_id": 0}
+    ).sort("date_debut", -1).to_list(200)
+    historique = [h for h in historique if h["id"] != vid]
+    embouteillages = await db.embouteillages.find({"cuve_id": cid, "user_id": user.user_id}, {"_id": 0}).sort("date", -1).to_list(100)
+    pertes = sum((o.get("perte_lies_hl") or 0) for o in operations)
+    return {"cuve": c, "vinification": vinif, "releves": releves, "analyses": analyses,
+            "operations": operations, "vendanges": vendanges, "embouteillages": embouteillages,
+            "historique_vinifications": historique,
+            "pertes_lies_hl": round(pertes, 2), "tav_estime": tav_estime(c, releves),
+            "alertes": analyse_fermentation(releves, c) if vid else []}
+
+
+@api_router.get("/vinifications")
+async def list_vinifications(millesime: Optional[int] = None, user: User = Depends(get_current_user)):
+    q = {"user_id": user.user_id}
+    if millesime:
+        q["millesime"] = millesime
+    return await db.vinifications.find(q, {"_id": 0}).sort("date_debut", -1).to_list(500)
+
+
+@api_router.get("/vinifications/{vid}")
+async def get_vinification(vid: str, user: User = Depends(get_current_user)):
+    v = await db.vinifications.find_one({"id": vid, "user_id": user.user_id}, {"_id": 0})
+    if not v:
+        raise HTTPException(status_code=404, detail="Vinification introuvable")
+    f = {"vinification_id": vid}
+    return {"vinification": v,
+            "releves": await db.releves.find(f, {"_id": 0}).sort("date", 1).to_list(2000),
+            "analyses": await db.analyses.find(f, {"_id": 0}).sort("date", -1).to_list(500),
+            "operations": await db.operations.find(f, {"_id": 0}).sort("date", -1).to_list(1000),
+            "vendanges": await db.vendanges.find(f, {"_id": 0}).sort("date", 1).to_list(200),
+            "embouteillages": await db.embouteillages.find(f, {"_id": 0}).sort("date", -1).to_list(100)}
+
+
+@api_router.put("/cuves/{cid}", response_model=Cuve)
+async def update_cuve(cid: str, body: CuveUpdate, user: User = Depends(get_current_user)):
+    await cuve_or_404(cid, user.user_id)
+    upd = {k: v for k, v in body.model_dump().items() if v is not None}
+    if upd:
+        await db.cuves.update_one({"id": cid}, {"$set": upd})
+    if upd.get("statut"):
+        await update_statut_vinif(cid, upd["statut"])
+    c = await cuve_or_404(cid, user.user_id)
+    return Cuve(**c)
+
+
+@api_router.delete("/cuves/{cid}")
+async def delete_cuve(cid: str, user: User = Depends(get_current_user)):
+    await db.cuves.delete_one({"id": cid, "user_id": user.user_id})
+    for col in [db.releves, db.analyses, db.operations, db.vendanges, db.embouteillages]:
+        await col.delete_many({"cuve_id": cid, "user_id": user.user_id})
+    return {"ok": True}
+
+
+# ---------- Vendanges ----------
+@api_router.post("/vendanges", response_model=Vendange)
+async def create_vendange(body: VendangeCreate, user: User = Depends(get_current_user)):
+    cuve = await cuve_or_404(body.cuve_id, user.user_id)
+    parcelle = await db.parcelles.find_one({"id": body.parcelle_id, "user_id": user.user_id}, {"_id": 0})
+    if not parcelle:
+        raise HTTPException(status_code=404, detail="Parcelle introuvable")
+    if cuve.get("statut") == "embouteille":
+        raise HTTPException(status_code=400, detail="Cuve embouteillée : déclarez-la vide avant de l'utiliser")
+    dispo = round(cuve["capacite_hl"] - (cuve.get("volume_hl") or 0), 2)
+    if dispo <= 0:
+        raise HTTPException(status_code=400, detail=f"Cuve {cuve['nom']} pleine ({cuve['capacite_hl']} hL)")
+    if body.volume_hl > dispo:
+        raise HTTPException(status_code=400,
+                            detail=f"Volume trop important : {dispo} hL disponibles dans {cuve['nom']}")
+    data = body.model_dump()
+    data["millesime"] = body.millesime or parcelle["millesime"]
+    vinif = None
+    if cuve.get("vinification_id"):
+        vinif = await db.vinifications.find_one({"id": cuve["vinification_id"]}, {"_id": 0})
+    if vinif and vinif["millesime"] != data["millesime"]:
+        raise HTTPException(status_code=400,
+                            detail=f"{cuve['nom']} contient déjà du millésime {vinif['millesime']}")
+    if vinif is None:
+        vinif = Vinification(
+            user_id=user.user_id,
+            nom=f"{cuve['nom']} · {parcelle['cepage']} {data['millesime']}",
+            millesime=data["millesime"], cuve_id=cuve["id"], cepage=parcelle["cepage"],
+            densite_initiale=body.densite_initiale, date_debut=body.date,
+            parcours=[{"cuve_id": cuve["id"], "cuve_nom": cuve["nom"], "date": body.date, "motif": "mise en cuve"}],
+        ).model_dump()
+        await db.vinifications.insert_one(vinif)
+    data["vinification_id"] = vinif["id"]
+    v = Vendange(**data, user_id=user.user_id)
+    await db.vendanges.insert_one(v.model_dump())
+    nouveau_volume = round((cuve.get("volume_hl") or 0) + v.volume_hl, 2)
+    upd = {"volume_hl": nouveau_volume,
+           "date_remplissage": cuve.get("date_remplissage") or v.date,
+           "cepage": cuve.get("cepage") or parcelle["cepage"],
+           "millesime": v.millesime, "vinification_id": vinif["id"]}
+    if cuve.get("statut") in ("vide", "remplissage"):
+        upd["statut"] = "fa"
+    if v.densite_initiale and not cuve.get("densite_initiale"):
+        upd["densite_initiale"] = v.densite_initiale
+    await db.cuves.update_one({"id": v.cuve_id}, {"$set": upd})
+    vupd = {"volume_hl": nouveau_volume, "statut": upd.get("statut", cuve.get("statut"))}
+    if v.densite_initiale and not vinif.get("densite_initiale"):
+        vupd["densite_initiale"] = v.densite_initiale
+    await db.vinifications.update_one({"id": vinif["id"]}, {"$set": vupd})
+    return v
+
+
+@api_router.get("/vendanges", response_model=List[Vendange])
+async def list_vendanges(millesime: Optional[int] = None, user: User = Depends(get_current_user)):
+    q = {"user_id": user.user_id}
+    if millesime:
+        q["millesime"] = millesime
+    return await db.vendanges.find(q, {"_id": 0}).sort("date", -1).to_list(1000)
+
+
+@api_router.delete("/vendanges/{vid}")
+async def delete_vendange(vid: str, user: User = Depends(get_current_user)):
+    v = await db.vendanges.find_one({"id": vid, "user_id": user.user_id}, {"_id": 0})
+    if not v:
+        raise HTTPException(status_code=404, detail="Vendange introuvable")
+    cuve = await db.cuves.find_one({"id": v["cuve_id"]}, {"_id": 0})
+    await db.vendanges.delete_one({"id": vid})
+    if cuve:
+        vol = round(max(0, (cuve.get("volume_hl") or 0) - v["volume_hl"]), 2)
+        if vol == 0:
+            await db.cuves.update_one({"id": cuve["id"]}, {"$set": vider_cuve()})
+            if cuve.get("vinification_id"):
+                await db.vinifications.delete_one({"id": cuve["vinification_id"], "cloturee": False})
+        else:
+            await db.cuves.update_one({"id": cuve["id"]}, {"$set": {"volume_hl": vol}})
+            await db.vinifications.update_one({"id": cuve.get("vinification_id")}, {"$set": {"volume_hl": vol}})
+    return {"ok": True}
+
+
+# ---------- Relevés ----------
+@api_router.post("/releves", response_model=Releve)
+async def create_releve(body: ReleveCreate, user: User = Depends(get_current_user)):
+    cuve = await cuve_or_404(body.cuve_id, user.user_id)
+    vinif = await vinif_courante(cuve)
+    r = Releve(**body.model_dump(), user_id=user.user_id, vinification_id=vinif["id"])
+    await db.releves.insert_one(r.model_dump())
+    return r
+
+
+@api_router.get("/releves", response_model=List[Releve])
+async def list_releves(cuve_id: Optional[str] = None, vinification_id: Optional[str] = None,
+                       user: User = Depends(get_current_user)):
+    q = {"user_id": user.user_id}
+    if cuve_id:
+        q["cuve_id"] = cuve_id
+    if vinification_id:
+        q["vinification_id"] = vinification_id
+    return await db.releves.find(q, {"_id": 0}).sort("date", 1).to_list(2000)
+
+
+@api_router.delete("/releves/{rid}")
+async def delete_releve(rid: str, user: User = Depends(get_current_user)):
+    await db.releves.delete_one({"id": rid, "user_id": user.user_id})
+    return {"ok": True}
+
+
+# ---------- Analyses ----------
+@api_router.post("/analyses", response_model=Analyse)
+async def create_analyse(body: AnalyseCreate, user: User = Depends(get_current_user)):
+    cuve = await cuve_or_404(body.cuve_id, user.user_id)
+    vinif = await vinif_courante(cuve)
+    a = Analyse(**body.model_dump(), user_id=user.user_id, vinification_id=vinif["id"])
+    await db.analyses.insert_one(a.model_dump())
+    return a
+
+
+@api_router.get("/analyses", response_model=List[Analyse])
+async def list_analyses(cuve_id: Optional[str] = None, vinification_id: Optional[str] = None,
+                        user: User = Depends(get_current_user)):
+    q = {"user_id": user.user_id}
+    if cuve_id:
+        q["cuve_id"] = cuve_id
+    if vinification_id:
+        q["vinification_id"] = vinification_id
+    return await db.analyses.find(q, {"_id": 0}).sort("date", -1).to_list(1000)
+
+
+@api_router.put("/analyses/{aid}", response_model=Analyse)
+async def update_analyse(aid: str, body: AnalyseCreate, user: User = Depends(get_current_user)):
+    a = await db.analyses.find_one({"id": aid, "user_id": user.user_id}, {"_id": 0})
+    if not a:
+        raise HTTPException(status_code=404, detail="Analyse introuvable")
+    upd = body.model_dump()
+    upd.pop("cuve_id", None)
+    await db.analyses.update_one({"id": aid}, {"$set": upd})
+    return Analyse(**{**a, **upd})
+
+
+@api_router.delete("/analyses/{aid}")
+async def delete_analyse(aid: str, user: User = Depends(get_current_user)):
+    await db.analyses.delete_one({"id": aid, "user_id": user.user_id})
+    return {"ok": True}
+
+
+# ---------- Opérations ----------
+@api_router.get("/operations/types")
+async def op_types():
+    return OP_TYPES
+
+
+@api_router.post("/operations", response_model=Operation)
+async def create_operation(body: OperationCreate, user: User = Depends(get_current_user)):
+    cuve = await cuve_or_404(body.cuve_id, user.user_id)
+    vinif = await vinif_courante(cuve)
+    volume_source = cuve.get("volume_hl") or 0
+    perte = body.perte_lies_hl or 0
+    if perte > volume_source:
+        raise HTTPException(status_code=400,
+                            detail=f"Perte de lies ({perte} hL) supérieure au volume de {cuve['nom']} ({volume_source} hL)")
+
+    o = Operation(**body.model_dump(), user_id=user.user_id, vinification_id=vinif["id"])
+
+    if body.cuve_destination_id:
+        if body.cuve_destination_id == cuve["id"]:
+            raise HTTPException(status_code=400, detail="La cuve de destination doit être différente")
+        dest = await cuve_or_404(body.cuve_destination_id, user.user_id)
+        transfere = round(volume_source - perte, 2)
+        if transfere <= 0:
+            raise HTTPException(status_code=400, detail="Volume à transférer nul")
+        dispo_dest = round(dest["capacite_hl"] - (dest.get("volume_hl") or 0), 2)
+        if transfere > dispo_dest:
+            raise HTTPException(status_code=400,
+                                detail=f"{dest['nom']} ne peut recevoir que {dispo_dest} hL (transfert de {transfere} hL)")
+        if dest.get("vinification_id") and dest["vinification_id"] != vinif["id"]:
+            raise HTTPException(status_code=400, detail=f"{dest['nom']} contient déjà un autre vin")
+        o.volume_transfere_hl = transfere
+        await db.operations.insert_one(o.model_dump())
+        # la cuve source est vidée, le cycle de vinification suit le vin
+        await db.cuves.update_one({"id": cuve["id"]}, {"$set": vider_cuve()})
+        await db.cuves.update_one({"id": dest["id"]}, {"$set": {
+            "volume_hl": round((dest.get("volume_hl") or 0) + transfere, 2),
+            "statut": cuve.get("statut"), "cepage": cuve.get("cepage"),
+            "millesime": cuve.get("millesime"), "densite_initiale": cuve.get("densite_initiale"),
+            "date_remplissage": dest.get("date_remplissage") or body.date,
+            "vinification_id": vinif["id"]}})
+        await db.vinifications.update_one({"id": vinif["id"]}, {
+            "$set": {"cuve_id": dest["id"], "volume_hl": round((dest.get("volume_hl") or 0) + transfere, 2)},
+            "$push": {"parcours": {"cuve_id": dest["id"], "cuve_nom": dest["nom"], "date": body.date,
+                                   "motif": OP_LABELS_FR.get(body.type, body.type),
+                                   "volume_hl": transfere, "perte_lies_hl": perte}}})
+        return o
+
+    await db.operations.insert_one(o.model_dump())
+    if perte:
+        nouveau = round(max(0, volume_source - perte), 2)
+        await db.cuves.update_one({"id": cuve["id"]}, {"$set": {"volume_hl": nouveau}})
+        await db.vinifications.update_one({"id": vinif["id"]}, {"$set": {"volume_hl": nouveau}})
+    return o
+
+
+@api_router.get("/operations", response_model=List[Operation])
+async def list_operations(cuve_id: Optional[str] = None, vinification_id: Optional[str] = None,
+                          user: User = Depends(get_current_user)):
+    q = {"user_id": user.user_id}
+    if cuve_id:
+        q["cuve_id"] = cuve_id
+    if vinification_id:
+        q["vinification_id"] = vinification_id
+    return await db.operations.find(q, {"_id": 0}).sort("date", -1).to_list(2000)
+
+
+@api_router.delete("/operations/{oid}")
+async def delete_operation(oid: str, user: User = Depends(get_current_user)):
+    await db.operations.delete_one({"id": oid, "user_id": user.user_id})
+    return {"ok": True}
+
+
+# ---------- Embouteillage ----------
+@api_router.post("/embouteillages", response_model=Embouteillage)
+async def create_embouteillage(body: EmbouteillageCreate, user: User = Depends(get_current_user)):
+    cuve = await cuve_or_404(body.cuve_id, user.user_id)
+    vinif = await vinif_courante(cuve)
+    e = Embouteillage(**body.model_dump(), user_id=user.user_id, vinification_id=vinif["id"])
+    e.volume_hl = round(e.nb_bouteilles * e.format_l / 100, 2)
+    await db.embouteillages.insert_one(e.model_dump())
+    # Le cycle est clôturé, la cuve est vidée et redevient disponible
+    await db.vinifications.update_one({"id": vinif["id"]}, {
+        "$set": {"cloturee": True, "date_fin": e.date, "statut": "embouteille", "volume_hl": 0},
+        "$push": {"parcours": {"cuve_id": cuve["id"], "cuve_nom": cuve["nom"], "date": e.date,
+                               "motif": "mise en bouteille", "nb_bouteilles": e.nb_bouteilles}}})
+    await db.cuves.update_one({"id": e.cuve_id}, {"$set": vider_cuve()})
+    return e
+
+
+@api_router.get("/embouteillages", response_model=List[Embouteillage])
+async def list_embouteillages(user: User = Depends(get_current_user)):
+    return await db.embouteillages.find({"user_id": user.user_id}, {"_id": 0}).sort("date", -1).to_list(500)
+
+
+# ---------- Dashboard ----------
+@api_router.get("/dashboard")
+async def dashboard(millesime: Optional[int] = None, user: User = Depends(get_current_user)):
+    cuves = await list_cuves(millesime, user)
+    total_alertes = sum(len(c["alertes"]) for c in cuves)
+    en_fa = len([c for c in cuves if c["statut"] == "fa"])
+    en_fml = len([c for c in cuves if c["statut"] == "fml"])
+    volume = round(sum(c.get("volume_hl") or 0 for c in cuves), 2)
+    q = {"user_id": user.user_id}
+    if millesime:
+        q["millesime"] = millesime
+    vendanges = await db.vendanges.find(q, {"_id": 0}).to_list(2000)
+    vinifs = await db.vinifications.find(q, {"_id": 0}).to_list(500)
+    return {"nb_cuves": len(cuves), "en_fa": en_fa, "en_fml": en_fml, "volume_total_hl": volume,
+            "total_alertes": total_alertes,
+            "nb_vinifications": len(vinifs),
+            "nb_vinifications_cloturees": len([v for v in vinifs if v.get("cloturee")]),
+            "poids_vendange_kg": round(sum(v.get("poids_kg") or 0 for v in vendanges), 1),
+            "cuves": cuves}
+
+
+# ---------- Assistant IA ----------
+@api_router.post("/assistant")
+async def assistant(body: ChatIn, user: User = Depends(get_current_user)):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
+
+    contexte = ""
+    if body.cuve_id:
+        data = await get_cuve(body.cuve_id, user)
+        c = data["cuve"]
+        rs = data["releves"][-12:]
+        contexte = (f"\n\nContexte cuve {c['nom']} ({c['materiau']}, {c['capacite_hl']} hL) — "
+                    f"statut: {c['statut']}, volume: {c['volume_hl']} hL, cépage: {c.get('cepage')}, "
+                    f"densité initiale: {c.get('densite_initiale')}, TAV estimé: {data['tav_estime']}.\n"
+                    f"Relevés récents: {json.dumps(rs, ensure_ascii=False)}\n"
+                    f"Analyses: {json.dumps(data['analyses'][:5], ensure_ascii=False)}\n"
+                    f"Opérations: {json.dumps(data['operations'][:10], ensure_ascii=False)}")
+
+    session_id = body.session_id or f"assist_{user.user_id}"
+    chat = LlmChat(
+        api_key=os.environ['EMERGENT_LLM_KEY'],
+        session_id=session_id,
+        system_message=("Tu es un œnologue conseil expert, assistant d'un vigneron pendant les vendanges. "
+                        "Tu réponds en français, de façon concise et opérationnelle (puces courtes). "
+                        "Tu t'appuies sur les données de cuve fournies (densité, température, analyses, opérations) "
+                        "pour détecter fermentations lentes/bloquées, risques thermiques, déviations d'acidité volatile, "
+                        "et proposer des actions concrètes (remontage, nutriments, ensemencement, SO2, soutirage). "
+                        "Tu rappelles que tes conseils ne remplacent pas une analyse de laboratoire.")
+    ).with_model("anthropic", "claude-sonnet-4-6")
+
+    history = await db.chat_messages.find({"session_id": session_id}, {"_id": 0}).sort("created_at", 1).to_list(20)
+    hist_txt = "\n".join(f"{m['role']}: {m['content']}" for m in history[-8:])
+    prompt = (f"Historique récent:\n{hist_txt}\n\n" if hist_txt else "") + body.message + contexte
+
+    await db.chat_messages.insert_one({"session_id": session_id, "user_id": user.user_id,
+                                       "role": "user", "content": body.message, "created_at": iso(NOW())})
+
+    async def gen():
+        full = ""
+        try:
+            async for ev in chat.stream_message(UserMessage(text=prompt)):
+                if isinstance(ev, TextDelta):
+                    full += ev.content
+                    yield f"data: {json.dumps({'delta': ev.content})}\n\n"
+                elif isinstance(ev, StreamDone):
+                    break
+        except Exception as e:
+            logger.exception("assistant error")
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+        await db.chat_messages.insert_one({"session_id": session_id, "user_id": user.user_id,
+                                          "role": "assistant", "content": full, "created_at": iso(NOW())})
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@api_router.get("/assistant/history")
+async def assistant_history(user: User = Depends(get_current_user)):
+    sid = f"assist_{user.user_id}"
+    return await db.chat_messages.find({"session_id": sid}, {"_id": 0}).sort("created_at", 1).to_list(100)
+
+
+@api_router.get("/")
+async def root():
+    return {"message": "Vendange API"}
+
+
+app.include_router(api_router)
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+logging.basicConfig(level=logging.INFO)
+
+
+@app.on_event("shutdown")
+async def shutdown_db_client():
+    client.close()

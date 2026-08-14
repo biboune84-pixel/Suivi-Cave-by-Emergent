@@ -1,0 +1,47 @@
+{
+  "summary": "Itération 2 testée de bout en bout (backend + frontend). Backend: 45/45 tests pytest verts (21 nouveaux tests iteration2 + 24 tests de régression, dont 1 assertion obsolète mise à jour pour l'embouteillage qui remet la cuve à 'vide'). Couverture: CRUD cuves/parcelles/maturités/analyses (POST/GET/PUT/DELETE + vérif persistance + 404), cascade de suppression de cuve, poids_kg optionnel, volume obligatoire (422), refus 400 volume > place dispo et 'Cuve pleine', refus millésime différent dans cuve occupée, embouteillage qui vide/réinitialise la cuve et la rend réutilisable (y compris autre millésime), GET /millesimes, filtrage millésime sur cuves/parcelles/vendanges/dashboard, décrément de volume au DELETE vendange, auth 401. Frontend (Playwright, desktop 1920 + mobile 390): création/édition/suppression de cuve avec dialog de confirmation (annuler + confirmer), CRUD parcelle avec pré-remplissage, CRUD maturité avec recalcul TAV (200->11.9, 220->13.1), CRUD analyses dans /cuves/:id, vendange sans poids (affichage 'poids n.r.'), exclusion des cuves pleines du select, badge 'pleine', toast d'erreur backend affiché ('Volume trop important : 60.0 hL disponibles dans Cuve 1'), embouteillage -> statut Vide + carte remise à zéro (dens/temp/TAV '—', pas d'alerte), millésime 2027 sans rattrapage de données, vendange 2027 taguée et affectée à la cuve, suppression de vendange qui décrémente le volume, assistant IA streaming OK, nav mobile OK.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "DELETE /api/vendanges/{id}", "issue": "Le volume est décrémenté mais la cuve n'est pas réinitialisée quand le volume retombe à 0 : statut reste 'fa', cepage/millesime/densite_initiale/date_remplissage conservés. Résultat observé en UI : carte 'Ferm. alcoolique' avec 0 hL, dernier relevé et alerte de l'ancien lot toujours affichés, et cuve toujours rattachée au millésime."},
+      {"endpoint": "POST /api/embouteillages + GET /api/cuves", "issue": "Les relevés/analyses ne sont pas rattachés à un lot : après embouteillage (cuve vidée) puis nouvelle vendange, la cuve affiche le dernier relevé (densité 1049), la température (33°C) et l'alerte de fermentation de l'ANCIEN lot. Reproduit en UI en millésime 2027 sur une cuve embouteillée en 2026."},
+      {"endpoint": "PUT /api/cuves/{id}", "issue": "upd filtre les valeurs None, donc impossible de remettre un champ à null via l'API (ex: cepage/millesime). Statut 'embouteille' encore présent dans le modèle/STATUTS alors que l'embouteillage met désormais 'vide' (code mort ou à documenter)."},
+      {"endpoint": "GET /api/maturites", "issue": "Pas de filtre millesime côté serveur ; le front récupère tout et filtre par parcelle_id. Ne scale pas et masque un risque d'incohérence."},
+      {"endpoint": "PUT /api/parcelles/{id}", "issue": "Permet de changer librement le millésime d'une parcelle déjà vendangée (les vendanges gardent l'ancien millésime) — risque d'incohérence de données."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Layout / MillesimeSelect", "issue": "Le sélecteur de millésime s'affiche VIDE lorsque le millésime courant n'est pas dans la liste renvoyée par GET /millesimes. Reproduction: bouton + -> 'Créer 2028' (OK, header affiche 2028) -> rechargement -> le trigger millesime-select est vide (aucun libellé) alors que localStorage=2028 ; le nouveau millésime n'est jamais persisté côté serveur (addOption est uniquement du state React) et options est initialisé à [2026]. Fix suggéré: persister le millésime (ou inclure la valeur du localStorage dans options initial) et/ou rendre <SelectValue>{millesime}</SelectValue>.", "selector": "[data-testid=\"millesime-select\"]", "priority": "MEDIUM"},
+      {"component": "Toaster sonner", "issue": "Les toasts s'affichent en haut et recouvrent le header (sélecteur de millésime, nav, bouton +) pendant plusieurs secondes — risque d'interception de clics.", "selector": "[data-sonner-toast]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Vignoble (dialogs vendange/maturité) et CuveDetail", "issues": ["Champs Date en <input type=\"date\"> natif (picker navigateur, format US 08/14/2026) au lieu du composant calendrier shadcn — incohérent pour une app en français", "La date par défaut d'une vendange reste 'aujourd'hui' même en millésime 2027/2028 (2026-08-14 enregistré pour une vendange millésime 2027)"]},
+      {"screen": "Cuves (carte cuve)", "issues": ["Cuve à 0 hL mais statut 'Ferm. alcoolique' après suppression de la vendange : information contradictoire pour l'utilisateur"]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration2.py", "/app/backend/tests/test_vendange_api.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Persister le nouveau millésime côté backend (ou inclure le millésime stocké dans les options initiales) pour que millesime-select ne soit plus vide après rechargement",
+    "Réinitialiser la cuve (statut 'vide', cepage/millesime/densite_initiale/date_remplissage à null) quand DELETE /api/vendanges ramène le volume à 0",
+    "Rattacher les relevés/analyses à un lot (ou les archiver/masquer à l'embouteillage) pour ne plus afficher le dernier relevé et les alertes de l'ancien lot sur un nouveau remplissage",
+    "Remplacer les <input type=date> par le calendrier shadcn et pré-remplir la date selon le millésime sélectionné",
+    "Déplacer/limiter les toasts pour ne pas recouvrir le header"
+  ],
+  "critical_code_review_comments": [
+    "MillesimeContext.addOption n'écrit que dans le state : le millésime créé disparaît des options au rechargement alors que localStorage le conserve -> valeur de Select orpheline (trigger vide).",
+    "create_embouteillage vide la cuve mais laisse les relevés/analyses/vendanges du lot précédent rattachés à cuve_id : tav_estime/alertes du nouveau lot sont calculés sur des données obsolètes.",
+    "delete_vendange ne met à jour que volume_hl ; ajouter la remise à zéro complète quand volume == 0 (symétrie avec l'embouteillage).",
+    "update_cuve supprime les None : prévoir un modèle avec exclude_unset pour permettre l'effacement explicite d'un champ.",
+    "server.py fait 762 lignes : envisager un découpage par domaine (routers cuves/vendanges/analyses/assistant)."
+  ],
+  "updated_files": ["/app/backend/tests/test_vendange_api.py", "/app/backend/tests/test_iteration2.py"],
+  "success_rate": {"backend": "100% (45/45)", "frontend": "92% (11/12 flux OK, sélecteur de millésime vide après reload)"},
+  "seed_data_creation": "Données de test créées puis supprimées : cuve TESTUI_C1/TESTUI_C1b, parcelles TESTUI_P1/TESTUI_P27, maturité, analyse, vendanges 2026/2027, embouteillage (1500 bouteilles). Reste en base uniquement le seed initial : cuve 'Cuve 1' et parcelle 'Les Graves Hautes'. NOTE: le seed a une incohérence préexistante — la vendange seed de 10 hL sur 'Cuve 1' n'est pas reflétée dans volume_hl (Cuve 1 = 0 hL, statut vide).",
+  "should_call_test_agent_after_fix": true,
+  "should_main_agent_self_test": false,
+  "test_credentials": "cookie/Bearer session_token=test_session_vigneron_2026 (user test-user-vigneron) — /app/memory/test_credentials.md OK",
+  "context_for_next_testing_agent": "Auth Playwright: ajouter le cookie session_token (domain wine-production-2.preview.emergentagent.com, secure, httpOnly, sameSite None) via page.context.add_cookies AVANT page.goto ; la navigation initiale de l'outil génère 2x 401 dans la console (normal, pas un bug). Le millésime est persistant en localStorage['millesime'] — le remettre à 2026 en fin de test. Tests backend : /app/backend/tests/test_iteration2.py (21 tests) + test_vendange_api.py (24 tests), tous verts. À revérifier après correctifs : reset de la cuve au DELETE vendange, relevés obsolètes après embouteillage, persistance du nouveau millésime.",
+  "rca_of_the_issue": "Sélecteur vide : MillesimeProvider initialise options=[2026] et ne persiste pas le millésime créé (addOption = state local). GET /millesimes dérive la liste des données existantes (+ année courante + 2026) ; un millésime sans donnée (ex: 2028) n'y figure donc pas, alors que localStorage conserve 2028 -> la valeur du Radix Select n'a pas d'item correspondant et le trigger n'affiche rien. Relevés obsolètes : les relevés/analyses sont indexés par cuve_id uniquement, sans notion de lot/millésime ; l'embouteillage vide la cuve mais conserve l'historique, donc list_cuves recalcule dernier_releve/tav/alertes sur les relevés de l'ancien lot dès que volume > 0."
+}
