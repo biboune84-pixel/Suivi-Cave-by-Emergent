@@ -1,0 +1,5 @@
+.env
+tests/
+pytest.ini
+__pycache__/
+*.pyc

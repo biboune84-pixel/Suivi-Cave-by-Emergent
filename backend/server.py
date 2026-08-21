@@ -4,11 +4,12 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+from google.oauth2 import id_token as google_id_token
+from google.auth.transport import requests as google_requests
 import os
 import uuid
 import json
 import logging
-import httpx
 from pathlib import Path
 from pydantic import BaseModel, Field, BeforeValidator
 from typing import List, Optional, Literal, Annotated
@@ -17,8 +18,20 @@ from datetime import datetime, timezone, timedelta
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-client = AsyncIOMotorClient(os.environ['MONGO_URL'])
-db = client[os.environ['DB_NAME']]
+
+def _required_env(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(
+            f"Variable d'environnement obligatoire manquante : {name}. "
+            "Définissez-la (fichier backend/.env en local, secret/variable d'environnement en production).")
+    return value
+
+
+GOOGLE_CLIENT_ID = _required_env("GOOGLE_CLIENT_ID")
+client = AsyncIOMotorClient(_required_env('MONGO_URL'))
+db = client[_required_env('DB_NAME')]
+google_auth_request = google_requests.Request()
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
@@ -371,36 +384,42 @@ async def get_current_user(request: Request) -> User:
                 tenant_nom=domaine.get("nom"))
 
 
-@api_router.post("/auth/session")
-async def auth_session(request: Request, response: Response):
-    session_id = request.headers.get("X-Session-ID") or (await request.json()).get("session_id")
-    if not session_id:
-        raise HTTPException(status_code=400, detail="session_id manquant")
-    async with httpx.AsyncClient(timeout=20) as hc:
-        r = await hc.get("https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
-                         headers={"X-Session-ID": session_id})
-    if r.status_code != 200:
-        raise HTTPException(status_code=401, detail="Session OAuth invalide")
-    d = r.json()
-    domaine = await domaine_autorise(d["email"])
-    existing = await db.users.find_one({"email": d["email"]}, {"_id": 0})
+class GoogleAuthIn(BaseModel):
+    credential: str  # ID token JWT renvoyé par Google Identity Services
+
+
+@api_router.post("/auth/google")
+async def auth_google(body: GoogleAuthIn, response: Response):
+    try:
+        claims = google_id_token.verify_oauth2_token(
+            body.credential, google_auth_request, GOOGLE_CLIENT_ID)
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Jeton Google invalide ou expiré")
+    if not claims.get("email_verified", False):
+        raise HTTPException(status_code=401, detail="Adresse e-mail Google non vérifiée")
+
+    email = claims["email"]
+    name = claims.get("name", "")
+    picture = claims.get("picture")
+    domaine = await domaine_autorise(email)
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
     if existing:
         user_id = existing["user_id"]
         await db.users.update_one({"user_id": user_id},
-                                 {"$set": {"name": d.get("name"), "picture": d.get("picture"),
+                                 {"$set": {"name": name, "picture": picture,
                                            "tenant_id": domaine["domaine"]}})
     else:
         user_id = f"user_{uuid.uuid4().hex[:12]}"
-        await db.users.insert_one({"user_id": user_id, "email": d["email"], "name": d.get("name", ""),
-                                   "picture": d.get("picture"), "tenant_id": domaine["domaine"],
+        await db.users.insert_one({"user_id": user_id, "email": email, "name": name,
+                                   "picture": picture, "tenant_id": domaine["domaine"],
                                    "created_at": iso(NOW())})
-    st = d["session_token"]
+    st = uuid.uuid4().hex
     await db.user_sessions.insert_one({"user_id": user_id, "session_token": st,
                                        "expires_at": NOW() + timedelta(days=7), "created_at": NOW()})
     response.set_cookie("session_token", st, httponly=True, secure=True, samesite="none",
                         path="/", max_age=7 * 24 * 3600)
-    return {"user": {"user_id": user_id, "email": d["email"], "name": d.get("name"),
-                     "picture": d.get("picture"), "tenant_id": domaine["domaine"],
+    return {"user": {"user_id": user_id, "email": email, "name": name,
+                     "picture": picture, "tenant_id": domaine["domaine"],
                      "tenant_nom": domaine.get("nom")}}
 
 

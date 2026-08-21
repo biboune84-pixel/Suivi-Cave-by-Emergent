@@ -1,15 +1,41 @@
+import { useEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { Grape } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { api, errMsg } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 
 export default function Login({ refus }) {
   const params = new URLSearchParams(window.location.search);
   const erreur = params.get("erreur") || refus;
+  const buttonRef = useRef(null);
+  const { setUser } = useAuth();
+  const navigate = useNavigate();
 
-  const signIn = () => {
-    // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
-    const redirectUrl = window.location.origin + "/cuves";
-    window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
-  };
+  useEffect(() => {
+    const clientId = process.env.REACT_APP_GOOGLE_CLIENT_ID;
+    if (!clientId) {
+      console.error("REACT_APP_GOOGLE_CLIENT_ID manquant : la connexion Google est désactivée.");
+      return;
+    }
+    if (!window.google?.accounts?.id) return;
+
+    const handleCredential = async ({ credential }) => {
+      try {
+        const { data } = await api.post("/auth/google", { credential });
+        setUser(data.user);
+        navigate("/cuves", { replace: true });
+      } catch (e) {
+        navigate(`/?erreur=${encodeURIComponent(errMsg(e, "Connexion impossible. Réessayez."))}`, { replace: true });
+      }
+    };
+
+    window.google.accounts.id.initialize({ client_id: clientId, callback: handleCredential });
+    if (buttonRef.current) {
+      window.google.accounts.id.renderButton(buttonRef.current, {
+        theme: "filled_black", size: "large", shape: "pill", width: 320, text: "continue_with",
+      });
+    }
+  }, [setUser, navigate]);
 
   return (
     <div className="min-h-screen relative flex items-end sm:items-center justify-center">
@@ -32,13 +58,7 @@ export default function Login({ refus }) {
           De la prise de maturité à la mise en bouteille : cuves, densités,
           températures, analyses et opérations de cave — sur mobile et tablette.
         </p>
-        <Button
-          data-testid="google-login-button"
-          onClick={signIn}
-          className="mt-10 w-full h-14 rounded-full bg-primary hover:bg-[hsl(344,64%,42%)] text-primary-foreground hover:text-white text-base font-medium transition-colors"
-        >
-          Se connecter avec Google
-        </Button>
+        <div ref={buttonRef} data-testid="google-login-button" className="mt-10 flex justify-center" />
         {erreur && (
           <p data-testid="login-error" className="mt-5 p-3 rounded-md border border-red-500/40 bg-red-500/10 text-sm text-red-300">
             {erreur}
