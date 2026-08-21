@@ -43,5 +43,14 @@ export const dateMillesime = (m) => {
   return parseInt(t.slice(0, 4)) === m ? t : `${m}-09-15`;
 };
 
-export const errMsg = (e, fallback = "Une erreur est survenue") =>
-  e?.response?.data?.detail || fallback;
+export const errMsg = (e, fallback = "Une erreur est survenue") => {
+  const d = e?.response?.data?.detail;
+  if (!d) return fallback;
+  if (typeof d === "string") return d;
+  // 422 FastAPI : detail est un tableau d'objets de validation
+  if (Array.isArray(d)) {
+    const msgs = d.map((x) => x?.msg || x?.type).filter(Boolean);
+    return msgs.length ? msgs.join(" · ") : fallback;
+  }
+  return d?.msg || fallback;
+};

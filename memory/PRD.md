@@ -48,6 +48,22 @@ CRUD complet sur les cuves, les parcelles et les analyses. Le poids n'est pas ob
 - Page `/vinifications/:id` : historique intégral d'un cycle (parcours en cave, vendanges, courbe, relevés, opérations, analyses, mises en bouteille) — accessible en cliquant sur un cycle dans Vignoble ▸ Vinifications
 - Champs date bornés à aujourd'hui côté UI (`max`)
 
+### Itération 5 (juin 2026) — multi-domaine (multi-tenant)
+- Un **tenant = le domaine de l'adresse e-mail Google** (`tenant_id`). Toute l'équipe d'un domaine partage le même carnet de cave.
+- Collection `domaines` (domaine, nom, actif) alimentée au démarrage depuis `ALLOWED_DOMAINS` (backend/.env, format `domaine|Nom`). Actuellement : `pourra.fr|Domaine Pourra`.
+- Connexion refusée en **403** pour tout autre domaine (message affiché sur la page de connexion) ; le tenant est **re-dérivé de l'e-mail à chaque requête** (un `tenant_id` falsifié en base ne donne aucun accès).
+- Toutes les requêtes Mongo sont scopées par `tenant_id` (parcelles, maturités, cuves, vinifications, vendanges, relevés, analyses, opérations, embouteillages, assistant) ; index `tenant_id` créés au démarrage.
+- Nom du domaine affiché dans l'en-tête. Ajouter un domaine viticole = ajouter une entrée dans `ALLOWED_DOMAINS`.
+- 91 tests backend verts, dont `tests/test_iteration5_tenants.py` (refus domaine inconnu/désactivé, tenant falsifié, équipe partagée, isolation entre domaines).
+
+### Itération 6 (juin 2026) — durcissement pré-production
+- **Assistant IA cloisonné** : le `session_id` fourni par le client est ignoré (forcé à `assist_{tenant_id}`) et l'historique est filtré par `tenant_id` — plus de fuite possible entre domaines.
+- **Deux domaines autorisés** : `pourra.fr` (Domaine Pourra) et `amayconsulting.fr` (AMay Consulting), jeux de données strictement séparés.
+- **Validation des entrées** : millésime borné (1900 → année courante + 2), noms/cépages normalisés avant validation (refus 422 si vide ou espaces), bornes sur capacité, volume, poids, densité (900-1200) et température (-5 à 60 °C).
+- **DELETE cohérents** : 404 pour toute entité inexistante ou appartenant à un autre domaine (cuves, parcelles, maturités, relevés, analyses, opérations, vendanges, millésimes).
+- **Base purgée** : aucune donnée métier résiduelle, prête pour la production.
+- 190 tests backend verts.
+
 ## Backlog priorisé- P0 : suivi FML dédié (courbe acide malique, seuil < 0,2 g/L), export PDF/CSV du carnet de cave
 - P1 : rappels/planning des remontages, assemblages multi-cuves, comparaison inter-millésimes
 - P2 : import CSV labo, photos de cuves, rôles multi-utilisateurs par domaine, calendrier shadcn pour les dates

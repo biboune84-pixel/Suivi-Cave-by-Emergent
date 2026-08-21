@@ -3,6 +3,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { MillesimeProvider } from "@/context/MillesimeContext";
 import AuthCallback from "@/components/AuthCallback";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Layout } from "@/components/Layout";
 import Login from "@/pages/Login";
 import Cuves from "@/pages/Cuves";
@@ -24,9 +25,9 @@ const Protected = ({ children }) => {
 };
 
 const Landing = () => {
-  const { user, loading } = useAuth();
+  const { user, loading, refus } = useAuth();
   if (loading) return <div className="min-h-screen bg-background" />;
-  return user ? <Navigate to="/cuves" replace /> : <Login />;
+  return user ? <Navigate to="/cuves" replace /> : <Login refus={refus} />;
 };
 
 function AppRouter() {
@@ -47,11 +48,13 @@ function AppRouter() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <AuthProvider>
-        <AppRouter />
-        <Toaster position="bottom-center" offset="88px" />
-      </AuthProvider>
-    </BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
+        <AuthProvider>
+          <AppRouter />
+          <Toaster position="bottom-center" offset="88px" />
+        </AuthProvider>
+      </BrowserRouter>
+    </ErrorBoundary>
   );
 }

@@ -1,7 +1,10 @@
 import { Grape } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export default function Login() {
+export default function Login({ refus }) {
+  const params = new URLSearchParams(window.location.search);
+  const erreur = params.get("erreur") || refus;
+
   const signIn = () => {
     // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
     const redirectUrl = window.location.origin + "/cuves";
@@ -36,8 +39,14 @@ export default function Login() {
         >
           Se connecter avec Google
         </Button>
+        {erreur && (
+          <p data-testid="login-error" className="mt-5 p-3 rounded-md border border-red-500/40 bg-red-500/10 text-sm text-red-300">
+            {erreur}
+          </p>
+        )}
         <p className="mt-6 text-xs text-muted-foreground">
-          Vos données de cave restent privées et rattachées à votre compte.
+          Accès réservé aux adresses Google de votre domaine viticole. Toute l'équipe
+          du domaine partage le même carnet de cave.
         </p>
       </div>
     </div>

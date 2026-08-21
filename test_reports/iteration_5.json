@@ -1,0 +1,50 @@
+{
+  "summary": "Itération 5 (multi-tenant par domaine) testée en profondeur : 139 tests pytest (dont nouvelle suite test_iteration5_review.py de 48 tests) + 2 campagnes Playwright (desktop 1920 & mobile 390). 137/139 backend OK. Restriction domaine, re-dérivation du tenant depuis l'e-mail, domaine désactivé, équipe partagée pourra.fr, isolation inter-domaines et estampillage serveur du tenant_id : tous validés. 2 défauts réels trouvés : fuite inter-domaines de l'historique de l'assistant via session_id falsifié (HAUTE) et absence de validation de plage sur POST /millesimes (données parasites 2088-2094 visibles dans le sélecteur UI, nettoyées).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/assistant + GET /api/assistant/history", "issue": "Le session_id est accepté depuis le body sans contrôle de tenant : un utilisateur d'un domaine autorisé B peut envoyer {session_id:'assist_pourra.fr'} ; ses messages sont écrits dans la session du domaine A et apparaissent dans GET /assistant/history de A (fuite + injection de contexte dans le prompt LLM du domaine A, car l'historique est chargé sur session_id seul, sans filtre tenant_id). Reproduit : test_session_assistant_non_falsifiable. Correctif : forcer session_id = f'assist_{user.tenant_id}' (ou préfixer/valider) et filtrer db.chat_messages par tenant_id dans les deux requêtes.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/millesimes", "issue": "Aucune validation de plage : 2999/2091 acceptés (200). Résultat constaté : millésimes parasites 2088, 2090, 2091, 2092, 2093, 2094 en base, affichés dans le sélecteur d'en-tête. Ajouter une contrainte Pydantic (ex. 1900 <= annee <= année courante + 2)."},
+      {"endpoint": "DELETE /api/cuves|/releves|/analyses|/operations|/maturites|/parcelles/{id}", "issue": "delete_one scopé tenant mais renvoie toujours 200 {ok:true} même quand l'id n'existe pas / appartient à un autre domaine (pas de 404). Pas de fuite de données, mais réponse trompeuse et non conforme REST."},
+      {"endpoint": "POST /api/cuves", "issue": "Le champ nom n'est pas 'strippé' : la cuve seed 'Inox 2 ' (espace final) casse les data-testid (cuve-card-Inox 2 ) et l'unicité perçue. Appliquer .strip() sur nom (cuves/parcelles)."},
+      {"endpoint": "startup seed_domaines", "issue": "Les domaines retirés de ALLOWED_DOMAINS restent actif:true en base (aucune désactivation des entrées non listées) : un domaine ajouté pour un test/erreur reste autorisé indéfiniment. Prévoir la désactivation des domaines absents de la variable (ou assumer la base comme source de vérité et documenter)."},
+      {"endpoint": "update_statut_vinif() (server.py:407)", "issue": "Mise à jour de db.vinifications filtrée sur cuve_id/cloturee sans tenant_id (seule requête non scopée restante). Sans impact aujourd'hui (cuve_id unique) mais à scoper par cohérence."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "En-tête (Layout) — sélecteur de millésime", "issues": ["Affichait des millésimes aberrants (2093, 2091, 2090, 2088) issus de POST /millesimes non validé ; données nettoyées en fin de test mais la cause backend subsiste"]},
+      {"screen": "Session refusée (cookie valide, domaine non autorisé)", "issues": ["/auth/me renvoie 403 -> l'utilisateur est renvoyé silencieusement sur la page de connexion sans message ; seul le flux OAuth (AuthCallback) propage ?erreur=. Suggestion : dans AuthContext, distinguer 403 (afficher le detail) de 401."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration5_review.py",
+    "/app/backend/tests/test_iteration5_tenants.py",
+    "/app/test_reports/pytest/iter5_review.xml"
+  ],
+  "action_items": [
+    "CORRIGER (HAUTE) : /api/assistant — ignorer body.session_id (ou le namespacer par tenant) et filtrer chat_messages par tenant_id dans POST et GET /assistant/history ; un domaine tiers peut aujourd'hui lire/écrire l'historique de pourra.fr",
+    "Valider la plage de POST /api/millesimes (annee entre 1900 et année courante + 2)",
+    "Renvoyer 404 sur les DELETE d'entités inexistantes/hors tenant au lieu de 200",
+    "Strip du champ nom (cuves/parcelles) et corriger la cuve existante 'Inox 2 '",
+    "Décider et documenter la source de vérité des domaines (ALLOWED_DOMAINS vs collection domaines) et désactiver les domaines non listés au startup",
+    "Mettre à jour /app/memory/test_credentials.md : le millésime 2027 n'existe plus en base (seul 2026 est présent) ; l'utilisateur réel alexia.mayordome@amayconsulting.fr en base est désormais bloqué (403) car son domaine n'est pas dans ALLOWED_DOMAINS — à confirmer côté produit"
+  ],
+  "critical_code_review_comments": [
+    "server.py:1009 — history = db.chat_messages.find({'session_id': session_id}) : pas de filtre tenant_id, et session_id provient du client => fuite inter-tenant confirmée par test",
+    "server.py:407 update_statut_vinif — seule écriture non scopée par tenant_id",
+    "server.py 1082 lignes : fichier au-delà du seuil de 700 lignes, à découper (auth/tenants, cuves, vinifications, assistant)",
+    "Bon point : get_current_user re-dérive systématiquement le tenant depuis l'e-mail (tenant_id falsifié en base = 403), et tous les Create ignorent tenant_id/user_id du body (vérifié explicitement)"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration5_review.py"],
+  "success_rate": {"backend": "98.5% (137/139)", "frontend": "100% des flux testés"},
+  "seed_data_creation": "Créés puis SUPPRIMÉS : domaines de test uniques (autre-xxxxxx-test.fr, inactif-test5.fr), utilisateurs/sessions TEST5-*, cuves/parcelles TEST5_*, session UI test_session_ui_autre. Également nettoyés : 10 millésimes parasites (2088-2094) laissés par les itérations précédentes et le domaine résiduel 'domaine-test.fr'. État final vérifié : 1 domaine (pourra.fr), 6 cuves seed, 4 users, 0 millésime en base.",
+  "should_call_test_agent_after_fix": true,
+  "should_main_agent_self_test": false,
+  "test_credentials": "OK — /app/memory/test_credentials.md valide (vigneron.test@pourra.fr / chef.cave@pourra.fr / intrus@autredomaine.com), sauf mention obsolète du millésime 2027",
+  "context_for_next_testing_agent": "La suite /app/backend/tests/test_iteration5_review.py couvre : 403 sur 14 routes GET + 10 POST pour un domaine refusé, tenant falsifié en base, domaine désactivé/réactivé, équipe partagée (listes identiques vigneron/chef + écriture croisée), isolation (listes vides, 404 détail/PUT/POST, dashboard vide, millésimes, assistant), estampillage serveur du tenant_id sur tout le flux (vendange->relevé->analyse->opération->embouteillage), verrous temporels et cuve pleine. ATTENTION : test_iteration5_tenants.py et cette suite tournent en parallèle (xdist -n2) sur la même base ; utiliser des noms de domaines UNIQUES par test (collision constatée sur 'autre-domaine-test.fr'). Les 2 échecs restants sont des bugs applicatifs réels (fuite session assistant, validation millésime), pas des tests fragiles.",
+  "rca_of_the_issue": "Fuite assistant : POST /api/assistant accepte body.session_id tel quel et la lecture d'historique (POST comme GET) requête db.chat_messages uniquement sur session_id, alors que le champ tenant_id n'est utilisé qu'à l'écriture. Reproduction : un utilisateur d'un domaine autorisé B POST /api/assistant {message:'X', session_id:'assist_pourra.fr'} puis GET /api/assistant/history avec le token pourra.fr -> le message X apparaît. Mitigation : session_id serveur uniquement (f'assist_{tenant_id}') + filtre {'session_id':sid,'tenant_id':user.tenant_id}."
+}

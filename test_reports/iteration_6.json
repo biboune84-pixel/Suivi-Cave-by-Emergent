@@ -1,0 +1,43 @@
+{
+  "summary": "Itération 6 — validation des 4 correctifs pré-production + purge base. Nouvelle suite /app/backend/tests/test_iteration6_preprod.py (51 tests) + rejeu de toute la suite existante : 186 passés / 3 échoués / 1 skip. BUG1 (fuite assistant via session_id falsifié) et BUG2 (2 domaines autorisés, isolation) sont CORRIGÉS et vérifiés (y compris réponse LLM streaming réelle, contexte cuve cross-domaine = 404). BUG4 corrigé pour cuves/releves/analyses/operations/maturites/parcelles/vendanges mais PAS pour /api/millesimes/{annee} (200 au lieu de 404). BUG3 corrigé sauf les noms composés uniquement d'espaces (acceptés, persistés vides). Frontend testé end-to-end (refus de domaine, états vides, création cuve/parcelle/vendange/relevé, alertes, millésime 2027, assistant IA streaming, responsive 390px) : aucun défaut UI. Base laissée totalement vide (0 donnée métier, 0 conversation, 0 millésime), domaines pourra.fr + amayconsulting.fr et les 3 comptes de test conservés.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "DELETE /api/millesimes/{annee}", "issue": "Renvoie 200 pour un millésime inexistant (ex. 1975) ET pour un millésime appartenant à un autre domaine (amayconsulting.fr supprimant 2028 de pourra.fr -> 200). delete_millesime() ne teste pas deleted_count. Attendu 404 (BUG4 incomplet). Aucune donnée de l'autre domaine n'est réellement supprimée (filtre tenant_id présent dans la requête), le défaut est le code de statut trompeur.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST/PUT /api/cuves, POST/PUT /api/parcelles", "issue": "Un nom (ou cépage) composé uniquement d'espaces passe la validation Pydantic min_length=1 puis est 'strippé' -> l'entité est créée/modifiée avec nom=\"\" (200). Attendu 422 (BUG3 : 'refus 422 pour nom vide'). Correctif : strip via un field_validator(mode='before') sur nom/cepage au lieu d'un strip après validation."},
+      {"endpoint": "DELETE /api/vendanges/{vid}", "issue": "Revue de code : la cuve associée est relue sans filtre tenant_id (ligne 794 db.cuves.find_one({'id': v['cuve_id']})). Non exploitable aujourd'hui (la vendange est déjà scopée), mais incohérent avec le reste du code."},
+      {"endpoint": "suites pytest existantes", "issue": "Après exécution complète de /app/backend/tests/, des résidus subsistent en base (1 cuve, 2 parcelles, 2 chat_messages, millésimes 2027/2028, domaine 'domaine-test.fr') : les fixtures de test_iteration2/3/4/vendange_api ne nettoient pas tout. La base a été repurgée manuellement après la campagne."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Formulaires (dates)", "issues": ["Les champs date utilisent le picker natif du navigateur (input type=date, max=aujourd'hui) plutôt que le calendrier shadcn — fonctionnel et borné, simple remarque de cohérence design"]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration6_preprod.py",
+    "/app/test_reports/pytest/iter6.xml"
+  ],
+  "action_items": [
+    "delete_millesime() : renvoyer 404 si deleted_count == 0 (millésime inexistant ou hors domaine)",
+    "Strip des noms AVANT validation (field_validator mode='before' sur CuveCreate.nom, CuveUpdate.nom, ParcelleCreate.nom/cepage) pour refuser 422 les noms uniquement composés d'espaces",
+    "Optionnel : ajouter le filtre tenant_id sur la relecture de la cuve dans delete_vendange",
+    "Optionnel : compléter le nettoyage des anciennes suites pytest (elles laissent des cuves/parcelles/chat_messages/millésimes/domaines de test en base)"
+  ],
+  "critical_code_review_comments": [
+    "BUG1 correctement corrigé : session_id serveur forcé à f'assist_{tenant_id}' et history filtrée par session_id + tenant_id ; le cuve_id d'un autre domaine renvoie 404 avant tout appel LLM — aucune fuite de contexte constatée.",
+    "delete_millesime est le seul DELETE qui n'applique pas le pattern deleted_count -> 404 utilisé partout ailleurs.",
+    "Le strip après model_dump() contourne min_length : la validation doit précéder la normalisation."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration6_preprod.py"],
+  "success_rate": {"backend": "94% (186/189, 3 échecs = 2 défauts réels)", "frontend": "100%"},
+  "seed_data_creation": "Aucune donnée persistante. Un user+session temporaire @amayconsulting.fr est créé/supprimé par la fixture 'amay' pour tester l'isolation inter-domaines. Toutes les données créées (cuves QA6, parcelle, vendange, relevé, millésimes 2027/2028, conversations) ont été supprimées : base vérifiée à 0 sur toutes les collections métier.",
+  "should_call_test_agent_after_fix": true,
+  "should_main_agent_self_test": false,
+  "test_credentials": "/app/memory/test_credentials.md à jour et exploitable (Bearer test_session_vigneron_2026 / test_session_chefcave / test_session_intrus). Auth UI testée en injectant le cookie session_token via Playwright.",
+  "context_for_next_testing_agent": "Lancer `pytest /app/backend/tests/` puis REPURGER la base (les vieilles suites laissent des résidus). Les 2 seuls échecs attendus concernent DELETE /api/millesimes (404 manquant) et le nom composé d'espaces (422 manquant) — tout le reste (BUG1, BUG2, BUG4 hors millésimes, verrous temporels, cycle complet, embouteillage, isolation d'équipe) est vert. Pour l'UI : injecter le cookie session_token (domain=wine-production-2.preview.emergentagent.com, secure, sameSite=None) ; testids confirmés fonctionnels : login-error, tenant-nom, user-email, cuves-empty, add-cuve-button, cuve-link-{nom}, add-releve-button, tab-vendanges, vendange-parcelle-select/cuve-select, millesime-add-button/confirm, assistant-input/send-button.",
+  "rca_of_the_issue": "1) delete_millesime() fait un delete_one({tenant_id, annee}) et retourne directement list_millesimes() sans vérifier deleted_count -> toujours 200. 2) create_cuve/create_parcelle/update_* appliquent .strip() APRÈS la validation Pydantic (min_length=1) : '   ' passe la contrainte puis devient '' en base. Reproduction : POST /api/cuves {\"nom\":\"   \",\"capacite_hl\":10} -> 200 avec nom=\"\" ; DELETE /api/millesimes/1975 -> 200."
+}

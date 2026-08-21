@@ -68,7 +68,7 @@ def get_cuve(client, cid):
 # ------------------ FIX 1 : millésimes persistés ------------------
 class TestMillesimesPersistance:
     def test_post_millesime_persiste_et_apparait_dans_get(self, client):
-        annee = 2090 + int(SUF[:1], 16) % 5
+        annee = _date.today().year + 1  # dans la plage autorisée (année courante + 2 max)
         r = client.post(f"{API}/millesimes", json={"annee": annee})
         assert r.status_code == 200, r.text
         assert annee in r.json(), r.json()
@@ -81,7 +81,7 @@ class TestMillesimesPersistance:
         assert data == sorted(data, reverse=True)
 
     def test_post_millesime_idempotent(self, client):
-        annee = 2088
+        annee = _date.today().year + 2
         client.post(f"{API}/millesimes", json={"annee": annee})
         r = client.post(f"{API}/millesimes", json={"annee": annee})
         assert r.status_code == 200

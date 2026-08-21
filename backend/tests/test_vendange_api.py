@@ -44,7 +44,8 @@ def second_user():
     tok = f"test_session_secondary_{uuid.uuid4().hex[:6]}"
     script = f"""
 use('test_database');
-db.users.insertOne({{user_id:'{uid}',email:'secondary@example.com',name:'Secondary',created_at:new Date()}});
+db.users.insertOne({{user_id:'{uid}',email:'secondary@domaine-test.fr',name:'Secondary',tenant_id:'domaine-test.fr',created_at:new Date()}});
+db.domaines.updateOne({{domaine:'domaine-test.fr'}},{{$set:{{actif:true,nom:'Domaine Test'}}}},{{upsert:true}});
 db.user_sessions.insertOne({{user_id:'{uid}',session_token:'{tok}',expires_at:new Date(Date.now()+7*86400000),created_at:new Date()}});
 """
     subprocess.run(["mongosh", "--quiet", "--eval", script], check=True, capture_output=True)
@@ -70,7 +71,8 @@ class TestAuth:
         assert r.status_code == 200
         d = r.json()
         assert d["user_id"] == "test-user-vigneron"
-        assert d["email"] == "vigneron.test@example.com"
+        assert d["email"] == "vigneron.test@pourra.fr"
+        assert d["tenant_id"] == "pourra.fr"
 
     def test_me_unauth(self, anon):
         r = anon.get(f"{API}/auth/me")

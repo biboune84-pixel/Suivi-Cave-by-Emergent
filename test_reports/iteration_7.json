@@ -1,0 +1,44 @@
+{
+  "summary": "Itération 7 — validation des 3 correctifs de l'itération 6. Nouvelle suite /app/backend/tests/test_iteration7_fixes.py (31 tests, 100% verts) : CORRECTIF A (DELETE /api/millesimes/{annee} : 404 sur 1975 inexistant, 404 cross-domaine sans suppression réelle, 200 légitime, 400 si millésime contient des données, 401 sans token), CORRECTIF B (POST/PUT cuves et parcelles avec nom/cépage '   ', '\\t', '' => 422 ; '  Cuve QA  ' accepté et persisté strippé ; aucun nom vide en base), CORRECTIF C (delete_vendange décrémente puis réinitialise la cuve de son propre domaine ; amayconsulting.fr => 404 et aucun impact sur la cuve pourra.fr). Rejeu complet de /app/backend/tests/ : 221/221 passés (1 test obsolète d'iteration5_review corrigé côté test). Frontend testé end-to-end depuis une base VIDE : refus de domaine (403) affiché, création cuve (nom strippé)/parcelle/vendange/relevés, alertes température + fermentation rapide, courbe recharts, cycle de vinification /vinifications/:id, ajout du millésime 2027, assistant IA streaming (réponse œnologique réelle en ~10 s), responsive 390px sans débordement. UN DÉFAUT CRITIQUE TROUVÉ : toute réponse 422 du backend fait crasher le front (React 'Objects are not valid as a React child') — régression rendue visible par le CORRECTIF B. Base laissée totalement VIDE (0 donnée métier, 0 chat, 0 millésime, domaines pourra.fr + amayconsulting.fr, 4 comptes).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "lib/api.js errMsg + tous les formulaires (Cuve, Relevé, Parcelle, Vendange...)", "issue": "Sur une réponse HTTP 422 FastAPI, `detail` est un TABLEAU d'objets ({type,loc,msg,input,ctx,url}). errMsg() le renvoie tel quel et il est passé à toast(...) => crash React 'Objects are not valid as a React child'. Reproduit : POST cuve nom='    ' (422) et POST relevé densité=500/temp=99 (422) -> overlay d'erreur runtime, aucun toast, page inutilisable jusqu'au rechargement (en build production : écran blanc, aucun ErrorBoundary). Correctif : dans errMsg, normaliser (Array.isArray(d) ? d.map(x=>x.msg).join(', ') : typeof d === 'string' ? d : JSON.stringify(d)).", "selector": "[data-testid=\"cuve-submit-button\"], [data-testid=\"releve-submit-button\"]", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [
+      {"flow": "Validation des saisies (CORRECTIF B / bornes densité-température)", "issue": "Le backend refuse correctement (422) mais l'utilisateur ne voit AUCUN message : le toast d'erreur n'est jamais rendu (crash React). Les 400 métier (date future, cuve pleine) s'affichent bien, seuls les 422 sont concernés.", "affected_selectors": ["[data-sonner-toast]", "[data-testid=\"cuve-submit-button\"]", "[data-testid=\"releve-submit-button\"]"]}
+    ],
+    "design_issues": [
+      {"screen": "Formulaires (champs date)", "issues": ["Toujours le picker natif (input type=date, borné par max) au lieu du calendrier shadcn — remarque de cohérence, non bloquant"]},
+      {"screen": "Cuve détail", "issues": ["Onglet par défaut = 'Historique' quand il n'y a aucun relevé ; l'onglet 'Courbe' serait plus naturel (mineur)"]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration7_fixes.py",
+    "/app/test_reports/pytest/iter7.xml"
+  ],
+  "action_items": [
+    "CRITIQUE : normaliser le message d'erreur dans /app/frontend/src/lib/api.js (errMsg) pour gérer detail: array/objet (422 FastAPI) — sinon toute saisie invalide crashe l'application. Ajouter aussi un ErrorBoundary global.",
+    "Optionnel : compléter le nettoyage des anciennes suites pytest (iteration2/3/4/vendange_api laissent parcelles, chat_messages, millésimes et le domaine de test en base ; repurgé manuellement en fin de campagne)."
+  ],
+  "critical_code_review_comments": [
+    "CORRECTIF A validé : delete_millesime vérifie deleted_count avec le filtre tenant_id (404 inexistant + 404 cross-domaine), le 400 'contient des données' est conservé.",
+    "CORRECTIF B validé : NomNettoye = Annotated[str, BeforeValidator(strip)] applique la normalisation avant min_length ; les .strip() résiduels dans create/update parcelle-cuve sont désormais redondants (nettoyage possible).",
+    "CORRECTIF C validé : delete_vendange relit la cuve avec {'id':..., 'tenant_id': user.tenant_id}. Reste un delete_one({'id': vid}) sans tenant_id ligne 801 : inoffensif (la vendange a été résolue avec le filtre tenant juste avant) mais à harmoniser.",
+    "Le contrat d'erreur backend est hétérogène pour le front : 400 -> detail string, 422 -> detail array d'objets. Soit le front normalise (recommandé), soit ajouter un exception_handler RequestValidationError renvoyant {'detail': '<messages joints>'}."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration7_fixes.py",
+    "/app/backend/tests/test_iteration5_review.py"
+  ],
+  "success_rate": {"backend": "100% (221/221 dont 31 nouveaux tests d'itération 7)", "frontend": "90% (tous les parcours OK ; crash sur affichage des erreurs 422)"},
+  "seed_data_creation": "Aucune donnée persistante. Fixture 'amay' : user + session temporaires @amayconsulting.fr créés puis supprimés. Données UI (Cuve QA7, Parcelle QA7, vendange 30 hL, 2 relevés, cycle de vinification, millésime 2027, conversation assistant) supprimées : base vérifiée à 0 sur toutes les collections métier, domaines = pourra.fr + amayconsulting.fr, 4 users / 6 sessions.",
+  "should_call_test_agent_after_fix": true,
+  "should_main_agent_self_test": false,
+  "test_credentials": "/app/memory/test_credentials.md exploitable tel quel (Bearer test_session_vigneron_2026 / test_session_chefcave / test_session_intrus ; cookie session_token pour l'UI).",
+  "context_for_next_testing_agent": "Backend 100% vert (pytest /app/backend/tests/ = 221 tests, ~60 s). Les 3 correctifs de l'itération 7 sont confirmés (test_iteration7_fixes.py). Attention : dans les tests, statut de cuve = 'fa' (pas 'fermentation') et les selects de vendange sont des Select shadcn (cliquer puis [role=option]), pas des <select>. Le seul défaut ouvert est le crash React sur les réponses 422 (errMsg dans src/lib/api.js) : reproductible en soumettant une cuve avec nom '    ' ou un relevé densité=500. Après correctif, revérifier que le toast affiche un message lisible pour 422 ET 400. Repurger la base après un run pytest complet (les vieilles suites laissent des résidus).",
+  "rca_of_the_issue": "CORRECTIF B renvoie désormais 422 (au lieu de 200) pour les noms blancs. FastAPI/Pydantic sérialise `detail` comme une liste d'objets d'erreur. errMsg() (frontend/src/lib/api.js:46) retourne e.response.data.detail sans normalisation ; cette liste d'objets est passée à toast() puis rendue comme enfant React -> 'Objects are not valid as a React child' et démontage de l'arbre (overlay CRA en dev, écran blanc en prod faute d'ErrorBoundary). Reproduction : /cuves > + Cuve > nom '    ' > capacité 15 > Enregistrer."
+}

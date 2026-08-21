@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { api } from "@/lib/api";
+import { api, errMsg } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 
 export default function AuthCallback() {
@@ -18,9 +18,10 @@ export default function AuthCallback() {
         setUser(data.user);
         window.history.replaceState({}, "", "/cuves");
         navigate("/cuves", { replace: true, state: { user: data.user } });
-      } catch {
+      } catch (e) {
+        const msg = errMsg(e, "Connexion impossible. Réessayez.");
         window.history.replaceState({}, "", "/");
-        navigate("/", { replace: true });
+        navigate(`/?erreur=${encodeURIComponent(msg)}`, { replace: true });
       }
     })();
   }, [navigate, setUser]);
